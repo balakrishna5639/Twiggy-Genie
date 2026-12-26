@@ -41,6 +41,7 @@ export function GenieWorkspace() {
 
   const [activeOrder, setActiveOrder] = useState<OrderRecord | null>(null);
   const [showProfile, setShowProfile] = useState(false);
+  const [isOnboarding, setIsOnboarding] = useState(false);
   const [mobileTab, setMobileTab] = useState<"chat" | "cart">("chat");
 
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
@@ -103,7 +104,11 @@ export function GenieWorkspace() {
     scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, streaming]);
 
-  async function handleAuthenticated(newToken: string, profile: UserProfile) {
+  async function handleAuthenticated(
+    newToken: string,
+    profile: UserProfile,
+    options?: { needsOnboarding?: boolean }
+  ) {
     window.localStorage.setItem(TOKEN_STORAGE_KEY, newToken);
     setToken(newToken);
     setUser(profile);
@@ -112,6 +117,10 @@ export function GenieWorkspace() {
     setPlacedByConfirmId({});
     setSecondConfirmIds({});
     setConfirmErrors({});
+    if (options?.needsOnboarding) {
+      setIsOnboarding(true);
+      setShowProfile(true);
+    }
     await fetchCartAndOrders(newToken);
   }
 
@@ -575,7 +584,7 @@ export function GenieWorkspace() {
 
                       {msg.content && (
                         <div className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]">
-                          {msg.content}
+                          {msg.content.replace(/\*\*/g, "")}
                         </div>
                       )}
 
@@ -695,9 +704,14 @@ export function GenieWorkspace() {
         <ProfileDrawer
           user={user}
           token={token}
-          onClose={() => setShowProfile(false)}
+          onboarding={isOnboarding}
+          onClose={() => {
+            setShowProfile(false);
+            setIsOnboarding(false);
+          }}
           onUpdated={(updated) => {
             setUser(updated);
+            setIsOnboarding(false);
             void fetchCartAndOrders(token);
           }}
         />

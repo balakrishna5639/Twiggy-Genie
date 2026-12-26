@@ -24,6 +24,8 @@ export interface UserProfile {
 
 export interface CartItem {
   dish_id: string;
+  restaurant_id?: string;
+  restaurant_name?: string;
   name: string;
   veg_type: "veg" | "egg" | "nonveg";
   jain_friendly: boolean;
@@ -36,6 +38,19 @@ export interface CartItem {
   rating: number;
 }
 
+export interface CartRestaurantGroup {
+  id: string;
+  name: string;
+  city: string;
+  cuisine?: string;
+  open_hours?: string;
+  is_open?: boolean;
+  is_open_now?: boolean;
+  eta_minutes: number;
+  subtotal_rupees: number;
+  items: CartItem[];
+}
+
 export interface CartState {
   restaurant: {
     id: string;
@@ -46,6 +61,8 @@ export interface CartState {
     is_open: boolean;
     is_open_now: boolean;
   } | null;
+  restaurants?: CartRestaurantGroup[];
+  delivered_separately?: boolean;
   items: CartItem[];
   item_count: number;
   total_rupees: number;
@@ -65,6 +82,8 @@ export interface OrderPreview {
     name: string;
     city: string;
   };
+  restaurants?: CartRestaurantGroup[];
+  delivered_separately?: boolean;
   items: CartItem[];
   total_rupees: number;
   currency: "INR";

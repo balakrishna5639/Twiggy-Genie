@@ -186,4 +186,28 @@ describe.skipIf(!hasDb)("Neon Postgres integration & order safety", () => {
     expect(placed.status).toBe("PLACED");
     expect(placed.total_rupees).toBe(2058);
   });
+
+  it("supports multi-restaurant carts and places separate orders delivered separately", async () => {
+    const { user } = await makeUser({ diet: "veg", allergens: [], city: "Bengaluru", budget: 2000 });
+    const r001Menu = await getMenu(user, { restaurant_id: "R001", compatible_only: true }, { now: openTime });
+    const r007Menu = await getMenu(user, { restaurant_id: "R007", compatible_only: true }, { now: openTime });
+
+    await addToCart(user, { dish_id: r001Menu.dishes[0].id, quantity: 1 }, { now: openTime });
+    const cart = await addToCart(user, { dish_id: r007Menu.dishes[0].id, quantity: 1 }, { now: openTime });
+
+    expect(cart.delivered_separately).toBe(true);
+    expect(cart.restaurants).toHaveLength(2);
+    expect(cart.items).toHaveLength(2);
+
+    const preview = await previewOrder(user, {}, { now: openTime });
+    expect(preview.delivered_separately).toBe(true);
+    expect(preview.restaurants).toHaveLength(2);
+
+    const placed = await placeOrder(user, { confirmation_id: preview.confirmation_id }, { now: openTime });
+    expect(placed.delivered_separately).toBe(true);
+    expect(placed.related_order_ids).toHaveLength(2);
+
+    const cartAfter = await viewCart(user, { now: openTime });
+    expect(cartAfter.items).toHaveLength(0);
+  });
 });

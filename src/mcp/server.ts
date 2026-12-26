@@ -193,7 +193,7 @@ export function createMcpServerForUser(
     {
       title: "Add to Cart",
       description:
-        "Add or update a dish in the authenticated user's cart using its exact dish_id (e.g. D0001). Enforces closed-restaurant checks (is_open + IST open_hours), diet (veg, jain, eggetarian, nonveg), allergens (including additive extra_allergens from chat; 'nuts' blocks both peanut and tree_nut), single-restaurant carts, and optional spoken max_budget in rupees. Use mode='set' to set quantity (e.g. 'make it two') or replace_dish_id to swap an item atomically. Invalidates any pending preview confirmation.",
+        "Add or update a dish in the authenticated user's cart using its exact dish_id (e.g. D0001). Enforces closed-restaurant checks (is_open + IST open_hours), diet (veg, jain, eggetarian, nonveg), allergens (including additive extra_allergens from chat; 'nuts' blocks both peanut and tree_nut), and optional spoken max_budget in rupees. Items from multiple restaurants are allowed in the cart and are delivered separately as separate orders. Use mode='set' to set quantity (e.g. 'make it two') or replace_dish_id to swap an item atomically. Invalidates any pending preview confirmation.",
       inputSchema: AddToCartInputSchema,
       outputSchema: CartOutputSchema,
       annotations: {

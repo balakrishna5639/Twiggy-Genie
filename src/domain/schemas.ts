@@ -165,6 +165,8 @@ export const AddToCartInputSchema = z.strictObject({
 
 export const CartLineSchema = z.object({
   dish_id: z.string(),
+  restaurant_id: z.string(),
+  restaurant_name: z.string(),
   name: z.string(),
   veg_type: VegTypeSchema,
   jain_friendly: z.boolean(),
@@ -175,6 +177,19 @@ export const CartLineSchema = z.object({
   line_total: z.number().int(),
   prep_minutes: z.number().int(),
   rating: z.number(),
+});
+
+export const CartRestaurantGroupSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  city: z.string(),
+  cuisine: z.string(),
+  open_hours: z.string(),
+  is_open: z.boolean(),
+  is_open_now: z.boolean(),
+  eta_minutes: z.number().int(),
+  subtotal_rupees: z.number().int(),
+  items: z.array(CartLineSchema),
 });
 
 export const CartOutputSchema = z.object({
@@ -189,6 +204,8 @@ export const CartOutputSchema = z.object({
       is_open_now: z.boolean(),
     })
     .nullable(),
+  restaurants: z.array(CartRestaurantGroupSchema),
+  delivered_separately: z.boolean(),
   items: z.array(CartLineSchema),
   item_count: z.number().int(),
   total_rupees: z.number().int(),
@@ -213,6 +230,17 @@ export const PreviewOrderOutputSchema = z.object({
     name: z.string(),
     city: z.string(),
   }),
+  restaurants: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      city: z.string(),
+      eta_minutes: z.number().int(),
+      subtotal_rupees: z.number().int(),
+      items: z.array(CartLineSchema),
+    })
+  ),
+  delivered_separately: z.boolean(),
   items: z.array(CartLineSchema),
   total_rupees: z.number().int(),
   currency: z.literal("INR"),
@@ -267,6 +295,8 @@ export const OrderOutputSchema = z.object({
     })
   ),
   events: z.array(OrderEventSchema),
+  delivered_separately: z.boolean().optional(),
+  related_order_ids: z.array(z.string()).optional(),
 });
 
 export const TrackOrderInputSchema = z.strictObject({

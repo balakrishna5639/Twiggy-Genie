@@ -11,11 +11,18 @@ const DIETS: DietType[] = ["veg", "jain", "eggetarian", "nonveg"];
 interface ProfileDrawerProps {
   user: UserProfile;
   token: string;
+  onboarding?: boolean;
   onClose: () => void;
   onUpdated: (user: UserProfile) => void;
 }
 
-export function ProfileDrawer({ user, token, onClose, onUpdated }: ProfileDrawerProps) {
+export function ProfileDrawer({
+  user,
+  token,
+  onboarding = false,
+  onClose,
+  onUpdated,
+}: ProfileDrawerProps) {
   const [diet, setDiet] = useState<DietType>(user.diet);
   const [allergens, setAllergens] = useState<string[]>(user.allergens);
   const [city, setCity] = useState(user.city);
@@ -72,7 +79,9 @@ export function ProfileDrawer({ user, token, onClose, onUpdated }: ProfileDrawer
     <div className="fixed inset-0 z-50 flex justify-end bg-black/25">
       <div className="flex h-full w-full max-w-md flex-col bg-[var(--surface)] shadow-xl">
         <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-4">
-          <h2 className="text-base font-semibold text-[var(--ink)]">Profile and guardrails</h2>
+          <h2 className="text-base font-semibold text-[var(--ink)]">
+            {onboarding ? "Set up your preferences" : "Profile and guardrails"}
+          </h2>
           <button
             type="button"
             onClick={onClose}
@@ -198,14 +207,14 @@ export function ProfileDrawer({ user, token, onClose, onUpdated }: ProfileDrawer
               onClick={onClose}
               className="flex-1 rounded-lg border border-[var(--border-strong)] px-4 py-2.5 text-sm font-medium text-[var(--ink)]"
             >
-              Cancel
+              {onboarding ? "Skip for now" : "Cancel"}
             </button>
             <button
               type="submit"
               disabled={saving}
               className="flex-1 rounded-lg bg-[var(--accent)] px-4 py-2.5 text-sm font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
             >
-              {saving ? "Saving..." : "Save changes"}
+              {saving ? "Saving..." : onboarding ? "Save preferences" : "Save changes"}
             </button>
           </div>
         </form>

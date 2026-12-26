@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gt, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull } from "drizzle-orm";
 import { getDb, type AppDatabase } from "@/db";
 import {
   cartItems,
@@ -49,20 +49,6 @@ export async function previewOrder(
   // Reload live profile so profile changes after add_to_cart are always enforced.
   const user = await getUserById(tokenUser.id, db);
 
-  const [cart] = await db
-    .select()
-    .from(carts)
-    .where(eq(carts.userId, user.id))
-    .limit(1);
-
-  if (!cart || !cart.restaurantId) {
-    throw new DomainError({
-      code: "EMPTY_CART",
-      message: "Your cart is empty.",
-      safeNextStep: "Add at least one compatible dish with add_to_cart before previewing.",
-    });
-  }
-
   const lines = await db
     .select({ item: cartItems, dish: dishes })
     .from(cartItems)
@@ -77,34 +63,37 @@ export async function previewOrder(
     });
   }
 
-  const [restaurant] = await db
+  const rIds = [...new Set(lines.map((l) => l.dish.restaurantId))].sort();
+  const rRows = await db
     .select()
     .from(restaurants)
-    .where(eq(restaurants.id, cart.restaurantId))
-    .limit(1);
+    .where(inArray(restaurants.id, rIds));
+  const rMap = new Map(rRows.map((r) => [r.id, r]));
 
-  if (!restaurant) {
-    throw new DomainError({
-      code: "NOT_FOUND",
-      message: `Restaurant "${cart.restaurantId}" was not found.`,
-      safeNextStep: "Clear your cart and choose an open restaurant.",
-    });
-  }
-
-  const openEval = evaluateRestaurantOpen(
-    { isOpen: restaurant.isOpen, openHours: restaurant.openHours },
-    now,
-    enforceOpenHours
-  );
-  if (!openEval.isOpenNow) {
-    throw new DomainError({
-      code: "RESTAURANT_CLOSED",
-      message:
-        openEval.reason === "CLOSED_BY_FLAG"
-          ? `"${restaurant.name}" (${restaurant.id}) is closed and cannot take orders.`
-          : `"${restaurant.name}" (${restaurant.id}) is outside open hours (${restaurant.openHours} IST; now ${openEval.istTime} IST).`,
-      safeNextStep: "Choose another open restaurant.",
-    });
+  for (const rId of rIds) {
+    const restaurant = rMap.get(rId);
+    if (!restaurant) {
+      throw new DomainError({
+        code: "NOT_FOUND",
+        message: `Restaurant "${rId}" was not found.`,
+        safeNextStep: "Clear your cart and choose an open restaurant.",
+      });
+    }
+    const openEval = evaluateRestaurantOpen(
+      { isOpen: restaurant.isOpen, openHours: restaurant.openHours },
+      now,
+      enforceOpenHours
+    );
+    if (!openEval.isOpenNow) {
+      throw new DomainError({
+        code: "RESTAURANT_CLOSED",
+        message:
+          openEval.reason === "CLOSED_BY_FLAG"
+            ? `"${restaurant.name}" (${restaurant.id}) is closed and cannot take orders.`
+            : `"${restaurant.name}" (${restaurant.id}) is outside open hours (${restaurant.openHours} IST; now ${openEval.istTime} IST).`,
+        safeNextStep: "Remove items from the closed restaurant or choose another open restaurant.",
+      });
+    }
   }
 
   const extraAllergens = params?.extra_allergens ?? [];
@@ -126,10 +115,12 @@ export async function previewOrder(
     }
   }
 
-  const items = lines
+  const items = [...lines]
     .sort((a, b) => a.dish.id.localeCompare(b.dish.id))
     .map(({ item, dish }) => ({
       dish_id: dish.id,
+      restaurant_id: dish.restaurantId,
+      restaurant_name: rMap.get(dish.restaurantId)?.name ?? dish.restaurantId,
       name: dish.name,
       veg_type: dish.vegType,
       jain_friendly: dish.jainFriendly,
@@ -142,15 +133,26 @@ export async function previewOrder(
       rating: dish.rating,
     }));
 
+  const restaurantGroups = rIds.map((rId) => {
+    const r = rMap.get(rId)!;
+    const groupItems = items.filter((i) => i.restaurant_id === rId);
+    const maxPrep = Math.max(...groupItems.map((i) => i.prep_minutes));
+    const etaMinutes = computeEtaMinutes(maxPrep, r.lat, r.lng, user.lat, user.lng);
+    const subtotalRupees = groupItems.reduce((sum, i) => sum + i.line_total, 0);
+    return {
+      id: r.id,
+      name: r.name,
+      city: r.city,
+      eta_minutes: etaMinutes,
+      subtotal_rupees: subtotalRupees,
+      items: groupItems,
+    };
+  });
+
+  const primary = restaurantGroups[0];
+  const deliveredSeparately = restaurantGroups.length > 1;
   const totalRupees = items.reduce((sum, i) => sum + i.line_total, 0);
-  const maxPrep = Math.max(...items.map((i) => i.prep_minutes));
-  const etaMinutes = computeEtaMinutes(
-    maxPrep,
-    restaurant.lat,
-    restaurant.lng,
-    user.lat,
-    user.lng
-  );
+  const overallEta = Math.max(...restaurantGroups.map((g) => g.eta_minutes));
 
   const budgetEval = evaluateBudget(
     totalRupees,
@@ -159,6 +161,11 @@ export async function previewOrder(
   );
 
   const warnings: string[] = [];
+  if (deliveredSeparately) {
+    warnings.push(
+      `Your cart has items from ${restaurantGroups.length} restaurants. They will be placed as separate orders and delivered separately.`
+    );
+  }
   if (budgetEval.exceedsSpokenBudget) {
     warnings.push(
       `Total ₹${totalRupees} exceeds your stated limit of ₹${budgetEval.spokenMaxBudgetRupees}.`
@@ -177,7 +184,7 @@ export async function previewOrder(
 
   const cartHash = computeCartHash({
     userId: user.id,
-    restaurantId: restaurant.id,
+    restaurantId: rIds.join(","),
     addressText: user.addressText,
     lat: user.lat,
     lng: user.lng,
@@ -193,7 +200,6 @@ export async function previewOrder(
   const expiresAt = new Date(now.getTime() + CONFIRMATION_TTL_MINUTES * 60_000);
 
   await db.transaction(async (tx) => {
-    // Supersede any earlier unused confirmation for this user.
     await tx
       .update(orderConfirmations)
       .set({ invalidatedAt: now })
@@ -208,13 +214,13 @@ export async function previewOrder(
     await tx.insert(orderConfirmations).values({
       id: confirmationId,
       userId: user.id,
-      restaurantId: restaurant.id,
+      restaurantId: primary.id,
       cartHash,
       addressText: user.addressText,
       lat: user.lat,
       lng: user.lng,
       totalRupees,
-      etaMinutes,
+      etaMinutes: overallEta,
       requiresHighValueConfirmation: budgetEval.requiresHighValueConfirmation,
       extraAllergens: [...new Set(extraAllergens.map((a) => a.trim().toLowerCase()))],
       spokenMaxBudgetRupees: budgetEval.spokenMaxBudgetRupees,
@@ -227,14 +233,16 @@ export async function previewOrder(
     confirmation_id: confirmationId,
     expires_at: expiresAt.toISOString(),
     restaurant: {
-      id: restaurant.id,
-      name: restaurant.name,
-      city: restaurant.city,
+      id: primary.id,
+      name: primary.name,
+      city: primary.city,
     },
+    restaurants: restaurantGroups,
+    delivered_separately: deliveredSeparately,
     items,
     total_rupees: totalRupees,
     currency: "INR" as const,
-    eta_minutes: etaMinutes,
+    eta_minutes: overallEta,
     delivery_address: user.addressText,
     profile_budget_rupees: user.defaultBudgetRupees,
     spoken_max_budget_rupees: budgetEval.spokenMaxBudgetRupees,
@@ -275,7 +283,7 @@ export async function placeOrder(
   }
 
   return db.transaction(async (tx) => {
-    // 1. Atomically claim the confirmation row so parallel calls can NEVER create two orders.
+    // 1. Atomically claim the confirmation row so parallel calls can NEVER create duplicate orders.
     const claimedRows = await tx
       .update(orderConfirmations)
       .set({ usedAt: now })
@@ -291,7 +299,6 @@ export async function placeOrder(
       .returning();
 
     if (claimedRows.length === 0) {
-      // Inspect scoped to userId so foreign confirmation IDs always return NOT_FOUND / invalid.
       const [existing] = await tx
         .select()
         .from(orderConfirmations)
@@ -332,23 +339,7 @@ export async function placeOrder(
     }
 
     const confirmation = claimedRows[0];
-
-    // 2. Reload fresh user, cart, restaurant, and dishes inside the transaction.
     const user = await getUserById(tokenUser.id, tx as unknown as AppDatabase);
-
-    const [cart] = await tx
-      .select()
-      .from(carts)
-      .where(eq(carts.userId, user.id))
-      .limit(1);
-
-    if (!cart || !cart.restaurantId) {
-      throw new DomainError({
-        code: "EMPTY_CART",
-        message: "Your cart is empty.",
-        safeNextStep: "Add items and call preview_order again.",
-      });
-    }
 
     const lines = await tx
       .select({ item: cartItems, dish: dishes })
@@ -364,38 +355,39 @@ export async function placeOrder(
       });
     }
 
-    const [restaurant] = await tx
+    const rIds = [...new Set(lines.map((l) => l.dish.restaurantId))].sort();
+    const rRows = await tx
       .select()
       .from(restaurants)
-      .where(eq(restaurants.id, cart.restaurantId))
-      .limit(1);
+      .where(inArray(restaurants.id, rIds));
+    const rMap = new Map(rRows.map((r) => [r.id, r]));
 
-    if (!restaurant) {
-      throw new DomainError({
-        code: "NOT_FOUND",
-        message: `Restaurant "${cart.restaurantId}" was not found.`,
-        safeNextStep: "Choose another open restaurant.",
-      });
+    for (const rId of rIds) {
+      const restaurant = rMap.get(rId);
+      if (!restaurant) {
+        throw new DomainError({
+          code: "NOT_FOUND",
+          message: `Restaurant "${rId}" was not found.`,
+          safeNextStep: "Choose another open restaurant.",
+        });
+      }
+      const openEval = evaluateRestaurantOpen(
+        { isOpen: restaurant.isOpen, openHours: restaurant.openHours },
+        now,
+        enforceOpenHours
+      );
+      if (!openEval.isOpenNow) {
+        throw new DomainError({
+          code: "RESTAURANT_CLOSED",
+          message:
+            openEval.reason === "CLOSED_BY_FLAG"
+              ? `"${restaurant.name}" (${restaurant.id}) is closed and cannot accept orders.`
+              : `"${restaurant.name}" (${restaurant.id}) is outside open hours (${restaurant.openHours} IST; now ${openEval.istTime} IST).`,
+          safeNextStep: "Remove items from the closed restaurant or choose another open restaurant.",
+        });
+      }
     }
 
-    // 3. Re-check restaurant open status.
-    const openEval = evaluateRestaurantOpen(
-      { isOpen: restaurant.isOpen, openHours: restaurant.openHours },
-      now,
-      enforceOpenHours
-    );
-    if (!openEval.isOpenNow) {
-      throw new DomainError({
-        code: "RESTAURANT_CLOSED",
-        message:
-          openEval.reason === "CLOSED_BY_FLAG"
-            ? `"${restaurant.name}" (${restaurant.id}) is closed and cannot accept orders.`
-            : `"${restaurant.name}" (${restaurant.id}) is outside open hours (${restaurant.openHours} IST; now ${openEval.istTime} IST).`,
-        safeNextStep: "Choose another restaurant that is currently open.",
-      });
-    }
-
-    // 4. Recompute total & verify unchanged cart/price/address hash.
     const totalRupees = lines.reduce(
       (sum, { item, dish }) => sum + dish.priceRupees * item.quantity,
       0
@@ -403,7 +395,7 @@ export async function placeOrder(
 
     const currentHash = computeCartHash({
       userId: user.id,
-      restaurantId: restaurant.id,
+      restaurantId: rIds.join(","),
       addressText: user.addressText,
       lat: user.lat,
       lng: user.lng,
@@ -417,7 +409,6 @@ export async function placeOrder(
 
     if (
       currentHash !== confirmation.cartHash ||
-      restaurant.id !== confirmation.restaurantId ||
       totalRupees !== confirmation.totalRupees
     ) {
       throw new DomainError({
@@ -427,7 +418,6 @@ export async function placeOrder(
       });
     }
 
-    // 5. Re-run every diet & allergen guardrail inside the placement transaction.
     const combinedExtraAllergens = [
       ...new Set([
         ...confirmation.extraAllergens,
@@ -452,7 +442,6 @@ export async function placeOrder(
       }
     }
 
-    // 6. Enforce spoken budget ceiling if present.
     const effectiveSpokenBudget =
       confirmation.spokenMaxBudgetRupees !== null && params.max_budget !== undefined
         ? Math.min(confirmation.spokenMaxBudgetRupees, params.max_budget)
@@ -467,7 +456,6 @@ export async function placeOrder(
       });
     }
 
-    // 7. Enforce ₹2,000 high-value second confirmation strictly above ₹2,000.
     if (isHighValueOrder(totalRupees) && !params.confirm_high_value) {
       throw new DomainError({
         code: "HIGH_VALUE_CONFIRMATION_REQUIRED",
@@ -481,7 +469,6 @@ export async function placeOrder(
       });
     }
 
-    // 8. Optional Genie chat server-side approval check (enforced in code).
     if (options?.requireChatApproval) {
       if (!confirmation.approvedAt) {
         throw new DomainError({
@@ -501,58 +488,136 @@ export async function placeOrder(
       }
     }
 
-    // 9. Create order, items, event log, and clear cart atomically.
-    const orderId = `ord_${randomBytes(8).toString("hex")}`;
-    const maxPrep = Math.max(...lines.map((l) => l.dish.prepMinutes));
-    const etaMinutes = computeEtaMinutes(
-      maxPrep,
-      restaurant.lat,
-      restaurant.lng,
-      user.lat,
-      user.lng
-    );
+    // Create ONE separate order per restaurant inside the same atomic transaction.
+    const createdOrderIds: string[] = [];
+    let primaryOrderRecord: {
+      order_id: string;
+      restaurant_id: string;
+      restaurant_name: string;
+      status: OrderStatus;
+      total_rupees: number;
+      currency: "INR";
+      eta_minutes: number;
+      remaining_eta_minutes: number;
+      delivery_address: string;
+      placed_at: string;
+      status_updated_at: string;
+      cancelled_at: null;
+      delivered_at: null;
+      items: Array<{
+        dish_id: string;
+        name: string;
+        veg_type: "veg" | "egg" | "nonveg";
+        jain_friendly: boolean;
+        allergens: string[];
+        unit_price: number;
+        quantity: number;
+        line_total: number;
+      }>;
+      events: Array<{ status: "PLACED"; note: string; occurred_at: string }>;
+    } | null = null;
 
-    const [createdOrder] = await tx
-      .insert(orders)
-      .values({
-        id: orderId,
-        userId: user.id,
-        restaurantId: restaurant.id,
-        confirmationId: confirmation.id,
-        status: "PLACED",
-        totalRupees,
-        etaMinutes,
-        addressText: user.addressText,
-        lat: user.lat,
-        lng: user.lng,
-        placedAt: now,
-        statusUpdatedAt: now,
-      })
-      .returning();
+    for (const rId of rIds) {
+      const restaurant = rMap.get(rId)!;
+      const rLines = lines
+        .filter((l) => l.dish.restaurantId === rId)
+        .sort((a, b) => a.dish.id.localeCompare(b.dish.id));
+      const rTotal = rLines.reduce(
+        (sum, { item, dish }) => sum + dish.priceRupees * item.quantity,
+        0
+      );
+      const maxPrep = Math.max(...rLines.map((l) => l.dish.prepMinutes));
+      const rEta = computeEtaMinutes(
+        maxPrep,
+        restaurant.lat,
+        restaurant.lng,
+        user.lat,
+        user.lng
+      );
 
-    const sortedLines = [...lines].sort((a, b) => a.dish.id.localeCompare(b.dish.id));
-    await tx.insert(orderItems).values(
-      sortedLines.map(({ item, dish }) => ({
-        id: `oi_${randomUUID()}`,
+      const orderId = `ord_${randomBytes(8).toString("hex")}`;
+      createdOrderIds.push(orderId);
+
+      const [created] = await tx
+        .insert(orders)
+        .values({
+          id: orderId,
+          userId: user.id,
+          restaurantId: restaurant.id,
+          confirmationId: confirmation.id,
+          status: "PLACED",
+          totalRupees: rTotal,
+          etaMinutes: rEta,
+          addressText: user.addressText,
+          lat: user.lat,
+          lng: user.lng,
+          placedAt: now,
+          statusUpdatedAt: now,
+        })
+        .returning();
+
+      await tx.insert(orderItems).values(
+        rLines.map(({ item, dish }) => ({
+          id: `oi_${randomUUID()}`,
+          orderId,
+          dishId: dish.id,
+          dishName: dish.name,
+          vegType: dish.vegType,
+          jainFriendly: dish.jainFriendly,
+          allergens: dish.allergens,
+          unitPriceRupees: dish.priceRupees,
+          quantity: item.quantity,
+          lineTotalRupees: dish.priceRupees * item.quantity,
+        }))
+      );
+
+      const note =
+        rIds.length > 1
+          ? `Order placed (part of multi-restaurant checkout; delivered separately from ${restaurant.name}).`
+          : getStatusNote("PLACED");
+
+      await tx.insert(orderEvents).values({
+        id: `oe_${randomUUID()}`,
         orderId,
-        dishId: dish.id,
-        dishName: dish.name,
-        vegType: dish.vegType,
-        jainFriendly: dish.jainFriendly,
-        allergens: dish.allergens,
-        unitPriceRupees: dish.priceRupees,
-        quantity: item.quantity,
-        lineTotalRupees: dish.priceRupees * item.quantity,
-      }))
-    );
+        status: "PLACED",
+        note,
+        occurredAt: now,
+      });
 
-    await tx.insert(orderEvents).values({
-      id: `oe_${randomUUID()}`,
-      orderId,
-      status: "PLACED",
-      note: getStatusNote("PLACED"),
-      occurredAt: now,
-    });
+      if (!primaryOrderRecord) {
+        primaryOrderRecord = {
+          order_id: created.id,
+          restaurant_id: restaurant.id,
+          restaurant_name: restaurant.name,
+          status: created.status,
+          total_rupees: created.totalRupees,
+          currency: "INR" as const,
+          eta_minutes: created.etaMinutes,
+          remaining_eta_minutes: remainingEtaMinutes(
+            created.status,
+            created.etaMinutes,
+            created.placedAt,
+            now
+          ),
+          delivery_address: created.addressText,
+          placed_at: created.placedAt.toISOString(),
+          status_updated_at: created.statusUpdatedAt.toISOString(),
+          cancelled_at: null,
+          delivered_at: null,
+          items: rLines.map(({ item, dish }) => ({
+            dish_id: dish.id,
+            name: dish.name,
+            veg_type: dish.vegType,
+            jain_friendly: dish.jainFriendly,
+            allergens: dish.allergens,
+            unit_price: dish.priceRupees,
+            quantity: item.quantity,
+            line_total: dish.priceRupees * item.quantity,
+          })),
+          events: [{ status: "PLACED" as const, note, occurred_at: now.toISOString() }],
+        };
+      }
+    }
 
     await tx.delete(cartItems).where(eq(cartItems.userId, user.id));
     await tx
@@ -561,41 +626,13 @@ export async function placeOrder(
       .where(eq(carts.userId, user.id));
 
     return {
-      order_id: createdOrder.id,
-      restaurant_id: restaurant.id,
-      restaurant_name: restaurant.name,
-      status: createdOrder.status,
-      total_rupees: createdOrder.totalRupees,
-      currency: "INR" as const,
-      eta_minutes: createdOrder.etaMinutes,
-      remaining_eta_minutes: remainingEtaMinutes(
-        createdOrder.status,
-        createdOrder.etaMinutes,
-        createdOrder.placedAt,
-        now
-      ),
-      delivery_address: createdOrder.addressText,
-      placed_at: createdOrder.placedAt.toISOString(),
-      status_updated_at: createdOrder.statusUpdatedAt.toISOString(),
-      cancelled_at: null,
-      delivered_at: null,
-      items: sortedLines.map(({ item, dish }) => ({
-        dish_id: dish.id,
-        name: dish.name,
-        veg_type: dish.vegType,
-        jain_friendly: dish.jainFriendly,
-        allergens: dish.allergens,
-        unit_price: dish.priceRupees,
-        quantity: item.quantity,
-        line_total: dish.priceRupees * item.quantity,
-      })),
-      events: [
-        {
-          status: "PLACED" as const,
-          note: getStatusNote("PLACED"),
-          occurred_at: now.toISOString(),
-        },
-      ],
+      ...primaryOrderRecord!,
+      ...(rIds.length > 1
+        ? {
+            delivered_separately: true,
+            related_order_ids: createdOrderIds,
+          }
+        : {}),
     };
   });
 }
@@ -804,10 +841,6 @@ export async function cancelOrder(
   return trackOrder(user, synced.id, { now, db });
 }
 
-/**
- * Advances an order status by exactly one step via the simulator validator.
- * Rejects skips and reversals.
- */
 export async function advanceOrderStatus(
   user: AuthenticatedUser,
   orderId: string,
@@ -856,7 +889,6 @@ export async function advanceOrderStatus(
   return trackOrder(user, existing.id, { now, db });
 }
 
-/** Marks the user's latest active preview confirmation as approved by a subsequent chat message. */
 export async function markLatestConfirmationApproved(
   userId: string,
   db: AppDatabase = getDb()

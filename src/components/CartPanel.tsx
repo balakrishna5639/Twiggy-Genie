@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, Clock, MapPin, Minus, Plus, ShoppingBag, Trash2 } from "lucide-react";
-import type { CartState } from "@/lib/client-types";
+import type { CartItem, CartRestaurantGroup, CartState } from "@/lib/client-types";
 
 interface CartPanelProps {
   cart: CartState | null;
@@ -11,6 +11,74 @@ interface CartPanelProps {
   onRemove: (dishId: string) => void;
   onClear: () => void;
   onPreview: () => void;
+}
+
+function CartItemRow({
+  item,
+  mutating,
+  onUpdateQty,
+  onRemove,
+}: {
+  item: CartItem;
+  mutating: boolean;
+  onUpdateQty: (dishId: string, nextQty: number) => void;
+  onRemove: (dishId: string) => void;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-3 px-4 py-3">
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5">
+          <span
+            className="inline-block h-2 w-2 shrink-0 rounded-full"
+            style={{
+              backgroundColor:
+                item.veg_type === "veg"
+                  ? "var(--ok-ink)"
+                  : item.veg_type === "egg"
+                    ? "#b57c00"
+                    : "var(--danger-ink)",
+            }}
+            title={item.veg_type}
+          />
+          <p className="truncate text-sm font-medium text-[var(--ink)]">{item.name}</p>
+        </div>
+        <p className="mt-0.5 text-xs text-[var(--ink-muted)] tabular">
+          {item.dish_id} · ₹{item.unit_price} each
+          {item.jain_friendly ? " · Jain" : ""}
+          {item.allergens.length > 0 ? ` · ${item.allergens.join(", ")}` : ""}
+        </p>
+      </div>
+
+      <div className="flex shrink-0 flex-col items-end gap-1.5">
+        <span className="text-sm font-semibold text-[var(--ink)] tabular">₹{item.line_total}</span>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={mutating}
+            onClick={() =>
+              item.quantity <= 1
+                ? onRemove(item.dish_id)
+                : onUpdateQty(item.dish_id, item.quantity - 1)
+            }
+            aria-label={`Decrease quantity of ${item.name}`}
+            className="flex h-6 w-6 items-center justify-center rounded border border-[var(--border)] text-[var(--ink)] hover:bg-[var(--surface-subtle)] disabled:opacity-50"
+          >
+            {item.quantity <= 1 ? <Trash2 className="h-3 w-3" /> : <Minus className="h-3 w-3" />}
+          </button>
+          <span className="w-5 text-center text-xs font-medium tabular">{item.quantity}</span>
+          <button
+            type="button"
+            disabled={mutating}
+            onClick={() => onUpdateQty(item.dish_id, item.quantity + 1)}
+            aria-label={`Increase quantity of ${item.name}`}
+            className="flex h-6 w-6 items-center justify-center rounded border border-[var(--border)] text-[var(--ink)] hover:bg-[var(--surface-subtle)] disabled:opacity-50"
+          >
+            <Plus className="h-3 w-3" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function CartPanel({
@@ -35,6 +103,26 @@ export function CartPanel({
   }
 
   const isEmpty = !cart || cart.items.length === 0;
+  const groups: CartRestaurantGroup[] =
+    cart && cart.restaurants && cart.restaurants.length > 0
+      ? cart.restaurants
+      : cart && cart.restaurant
+        ? [
+            {
+              id: cart.restaurant.id,
+              name: cart.restaurant.name,
+              city: cart.restaurant.city,
+              cuisine: cart.restaurant.cuisine,
+              open_hours: cart.restaurant.open_hours,
+              is_open: cart.restaurant.is_open,
+              is_open_now: cart.restaurant.is_open_now,
+              eta_minutes: cart.eta_minutes ?? 0,
+              subtotal_rupees: cart.total_rupees,
+              items: cart.items,
+            },
+          ]
+        : [];
+
   const budgetPct =
     cart && cart.profile_budget_rupees > 0
       ? Math.min(100, Math.round((cart.total_rupees / cart.profile_budget_rupees) * 100))
@@ -73,113 +161,65 @@ export function CartPanel({
         </div>
       ) : (
         <div className="divide-y divide-[var(--border)]">
-          {cart.restaurant && (
-            <div className="px-4 py-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-sm font-semibold text-[var(--ink)]">
-                    {cart.restaurant.name}
-                  </p>
-                  <p className="text-xs text-[var(--ink-muted)]">
-                    {cart.restaurant.cuisine} in {cart.restaurant.city}
-                  </p>
-                </div>
-                <span
-                  className="rounded-full px-2 py-0.5 text-xs font-medium"
-                  style={{
-                    backgroundColor: cart.restaurant.is_open_now
-                      ? "var(--ok-bg)"
-                      : "var(--danger-bg)",
-                    color: cart.restaurant.is_open_now
-                      ? "var(--ok-ink)"
-                      : "var(--danger-ink)",
-                  }}
-                >
-                  {cart.restaurant.is_open_now ? "Open" : "Closed"}
-                </span>
-              </div>
-              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--ink-muted)]">
-                {cart.eta_minutes !== null && (
-                  <span className="inline-flex items-center gap-1 tabular">
-                    <Clock className="h-3.5 w-3.5" />
-                    {cart.eta_minutes} min ETA
-                  </span>
-                )}
-                <span className="inline-flex items-center gap-1 truncate">
-                  <MapPin className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{cart.delivery_address}</span>
-                </span>
-              </div>
+          {cart.delivered_separately && groups.length > 1 && (
+            <div
+              className="px-4 py-2 text-xs font-medium"
+              style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent)" }}
+            >
+              Items from {groups.length} restaurants will be delivered separately.
             </div>
           )}
 
-          <div className="divide-y divide-[var(--border)]">
-            {cart.items.map((item) => (
-              <div key={item.dish_id} className="flex items-start justify-between gap-3 px-4 py-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
+          {groups.map((group) => (
+            <div key={group.id} className="divide-y divide-[var(--border)]">
+              <div className="bg-[var(--canvas)] px-4 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-[var(--ink)]">{group.name}</p>
+                    <p className="text-xs text-[var(--ink-muted)] tabular">
+                      {group.cuisine ? `${group.cuisine} · ` : ""}
+                      {group.eta_minutes} min ETA · ₹{group.subtotal_rupees}
+                    </p>
+                  </div>
+                  {group.is_open_now !== undefined && (
                     <span
-                      className="inline-block h-2 w-2 shrink-0 rounded-full"
+                      className="rounded-full px-2 py-0.5 text-xs font-medium"
                       style={{
-                        backgroundColor:
-                          item.veg_type === "veg"
-                            ? "var(--ok-ink)"
-                            : item.veg_type === "egg"
-                              ? "#b57c00"
-                              : "var(--danger-ink)",
+                        backgroundColor: group.is_open_now ? "var(--ok-bg)" : "var(--danger-bg)",
+                        color: group.is_open_now ? "var(--ok-ink)" : "var(--danger-ink)",
                       }}
-                      title={item.veg_type}
-                    />
-                    <p className="truncate text-sm font-medium text-[var(--ink)]">{item.name}</p>
-                  </div>
-                  <p className="mt-0.5 text-xs text-[var(--ink-muted)] tabular">
-                    {item.dish_id} · ₹{item.unit_price} each
-                    {item.jain_friendly ? " · Jain" : ""}
-                    {item.allergens.length > 0 ? ` · ${item.allergens.join(", ")}` : ""}
-                  </p>
-                </div>
-
-                <div className="flex shrink-0 flex-col items-end gap-1.5">
-                  <span className="text-sm font-semibold text-[var(--ink)] tabular">
-                    ₹{item.line_total}
-                  </span>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={mutating}
-                      onClick={() =>
-                        item.quantity <= 1
-                          ? onRemove(item.dish_id)
-                          : onUpdateQty(item.dish_id, item.quantity - 1)
-                      }
-                      aria-label={`Decrease quantity of ${item.name}`}
-                      className="flex h-6 w-6 items-center justify-center rounded border border-[var(--border)] text-[var(--ink)] hover:bg-[var(--surface-subtle)] disabled:opacity-50"
                     >
-                      {item.quantity <= 1 ? (
-                        <Trash2 className="h-3 w-3" />
-                      ) : (
-                        <Minus className="h-3 w-3" />
-                      )}
-                    </button>
-                    <span className="w-5 text-center text-xs font-medium tabular">
-                      {item.quantity}
+                      {group.is_open_now ? "Open" : "Closed"}
                     </span>
-                    <button
-                      type="button"
-                      disabled={mutating}
-                      onClick={() => onUpdateQty(item.dish_id, item.quantity + 1)}
-                      aria-label={`Increase quantity of ${item.name}`}
-                      className="flex h-6 w-6 items-center justify-center rounded border border-[var(--border)] text-[var(--ink)] hover:bg-[var(--surface-subtle)] disabled:opacity-50"
-                    >
-                      <Plus className="h-3 w-3" />
-                    </button>
-                  </div>
+                  )}
                 </div>
               </div>
-            ))}
-          </div>
+              {group.items.map((item) => (
+                <CartItemRow
+                  key={item.dish_id}
+                  item={item}
+                  mutating={mutating}
+                  onUpdateQty={onUpdateQty}
+                  onRemove={onRemove}
+                />
+              ))}
+            </div>
+          ))}
 
           <div className="space-y-3 px-4 py-3">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--ink-muted)]">
+              {cart.eta_minutes !== null && (
+                <span className="inline-flex items-center gap-1 tabular">
+                  <Clock className="h-3.5 w-3.5" />
+                  {cart.delivered_separately ? `Up to ${cart.eta_minutes} min` : `${cart.eta_minutes} min ETA`}
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1 truncate">
+                <MapPin className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{cart.delivery_address}</span>
+              </span>
+            </div>
+
             <div>
               <div className="flex items-center justify-between text-xs text-[var(--ink-muted)] tabular">
                 <span>Profile budget ₹{cart.profile_budget_rupees}</span>

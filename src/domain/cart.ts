@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { getDb, type AppDatabase } from "@/db";
 import { cartItems, carts, dishes, orderConfirmations, restaurants } from "@/db/schema";
 import { getUserById, type AuthenticatedUser } from "./auth";
@@ -24,6 +24,11 @@ export async function invalidateConfirmationsForUser(
     );
 }
 
+/**
+ * Returns the authenticated user's cart grouped by restaurant.
+ * Multi-restaurant carts are allowed: each restaurant's items are delivered separately
+ * with its own ETA, open-hours status, and subtotal.
+ */
 export async function viewCart(
   user: AuthenticatedUser,
   options?: { now?: Date; enforceOpenHours?: boolean; db?: AppDatabase }
@@ -31,33 +36,6 @@ export async function viewCart(
   const db = options?.db ?? getDb();
   const now = options?.now ?? new Date();
   const enforceOpenHours = options?.enforceOpenHours ?? isEnforceOpenHoursEnabled();
-
-  const [cart] = await db
-    .select()
-    .from(carts)
-    .where(eq(carts.userId, user.id))
-    .limit(1);
-
-  if (!cart || !cart.restaurantId) {
-    return {
-      restaurant: null,
-      items: [],
-      item_count: 0,
-      total_rupees: 0,
-      currency: "INR" as const,
-      eta_minutes: null,
-      profile_budget_rupees: user.defaultBudgetRupees,
-      exceeds_profile_budget: false,
-      requires_high_value_confirmation: false,
-      delivery_address: user.addressText,
-    };
-  }
-
-  const [restaurant] = await db
-    .select()
-    .from(restaurants)
-    .where(eq(restaurants.id, cart.restaurantId))
-    .limit(1);
 
   const lines = await db
     .select({
@@ -68,9 +46,11 @@ export async function viewCart(
     .innerJoin(dishes, eq(cartItems.dishId, dishes.id))
     .where(eq(cartItems.userId, user.id));
 
-  if (!restaurant || lines.length === 0) {
+  if (lines.length === 0) {
     return {
       restaurant: null,
+      restaurants: [],
+      delivered_separately: false,
       items: [],
       item_count: 0,
       total_rupees: 0,
@@ -83,16 +63,25 @@ export async function viewCart(
     };
   }
 
-  const openEval = evaluateRestaurantOpen(
-    { isOpen: restaurant.isOpen, openHours: restaurant.openHours },
-    now,
-    enforceOpenHours
+  const rIds = [...new Set(lines.map((l) => l.dish.restaurantId))];
+  const rRows = await db
+    .select()
+    .from(restaurants)
+    .where(inArray(restaurants.id, rIds));
+  const rMap = new Map(rRows.map((r) => [r.id, r]));
+
+  const sortedLines = [...lines].sort((a, b) =>
+    a.dish.restaurantId === b.dish.restaurantId
+      ? a.dish.id.localeCompare(b.dish.id)
+      : a.dish.restaurantId.localeCompare(b.dish.restaurantId)
   );
 
-  const items = lines
-    .sort((a, b) => a.dish.id.localeCompare(b.dish.id))
-    .map(({ item, dish }) => ({
+  const items = sortedLines.map(({ item, dish }) => {
+    const r = rMap.get(dish.restaurantId);
+    return {
       dish_id: dish.id,
+      restaurant_id: dish.restaurantId,
+      restaurant_name: r?.name ?? dish.restaurantId,
       name: dish.name,
       veg_type: dish.vegType,
       jain_friendly: dish.jainFriendly,
@@ -103,34 +92,70 @@ export async function viewCart(
       line_total: dish.priceRupees * item.quantity,
       prep_minutes: dish.prepMinutes,
       rating: dish.rating,
-    }));
+    };
+  });
 
+  const grouped = new Map<string, typeof items>();
+  for (const line of items) {
+    const arr = grouped.get(line.restaurant_id) ?? [];
+    arr.push(line);
+    grouped.set(line.restaurant_id, arr);
+  }
+
+  const restaurantGroups = [...grouped.entries()]
+    .map(([rId, groupItems]) => {
+      const r = rMap.get(rId);
+      if (!r) return null;
+      const openEval = evaluateRestaurantOpen(
+        { isOpen: r.isOpen, openHours: r.openHours },
+        now,
+        enforceOpenHours
+      );
+      const maxPrep = Math.max(...groupItems.map((i) => i.prep_minutes));
+      const etaMinutes = computeEtaMinutes(maxPrep, r.lat, r.lng, user.lat, user.lng);
+      const subtotalRupees = groupItems.reduce((sum, i) => sum + i.line_total, 0);
+      return {
+        id: r.id,
+        name: r.name,
+        city: r.city,
+        cuisine: r.cuisine,
+        open_hours: r.openHours,
+        is_open: r.isOpen,
+        is_open_now: openEval.isOpenNow,
+        eta_minutes: etaMinutes,
+        subtotal_rupees: subtotalRupees,
+        items: groupItems,
+      };
+    })
+    .filter((g): g is NonNullable<typeof g> => g !== null);
+
+  const primary = restaurantGroups[0] ?? null;
   const totalRupees = items.reduce((sum, i) => sum + i.line_total, 0);
   const itemCount = items.reduce((sum, i) => sum + i.quantity, 0);
-  const maxPrep = Math.max(...items.map((i) => i.prep_minutes));
-  const etaMinutes = computeEtaMinutes(
-    maxPrep,
-    restaurant.lat,
-    restaurant.lng,
-    user.lat,
-    user.lng
-  );
+  const overallEta =
+    restaurantGroups.length > 0
+      ? Math.max(...restaurantGroups.map((g) => g.eta_minutes))
+      : null;
 
   return {
-    restaurant: {
-      id: restaurant.id,
-      name: restaurant.name,
-      city: restaurant.city,
-      cuisine: restaurant.cuisine,
-      open_hours: restaurant.openHours,
-      is_open: restaurant.isOpen,
-      is_open_now: openEval.isOpenNow,
-    },
+    restaurant: primary
+      ? {
+          id: primary.id,
+          name: primary.name,
+          city: primary.city,
+          cuisine: primary.cuisine,
+          open_hours: primary.open_hours,
+          is_open: primary.is_open,
+          is_open_now: primary.is_open_now,
+        }
+      : null,
+    restaurants: restaurantGroups,
+    delivered_separately: restaurantGroups.length > 1,
     items,
     item_count: itemCount,
     total_rupees: totalRupees,
     currency: "INR" as const,
-    eta_minutes: etaMinutes,
+    eta_minutes: overallEta,
     profile_budget_rupees: user.defaultBudgetRupees,
     exceeds_profile_budget: totalRupees > user.defaultBudgetRupees,
     requires_high_value_confirmation: isHighValueOrder(totalRupees),
@@ -257,23 +282,6 @@ export async function addToCart(
       .innerJoin(dishes, eq(cartItems.dishId, dishes.id))
       .where(eq(cartItems.userId, user.id));
 
-    if (
-      existingCart?.restaurantId &&
-      existingCart.restaurantId !== restaurant.id &&
-      remainingItems.length > 0
-    ) {
-      throw new DomainError({
-        code: "MIXED_RESTAURANT_CART",
-        message: `Your cart already has items from restaurant ${existingCart.restaurantId}. Cannot mix items from ${restaurant.id}.`,
-        safeNextStep:
-          "Clear/remove existing cart items first, or order from the current restaurant.",
-        details: {
-          current_restaurant_id: existingCart.restaurantId,
-          requested_restaurant_id: restaurant.id,
-        },
-      });
-    }
-
     if (!existingCart) {
       await tx.insert(carts).values({
         userId: user.id,
@@ -283,7 +291,10 @@ export async function addToCart(
     } else {
       await tx
         .update(carts)
-        .set({ restaurantId: restaurant.id, updatedAt: now })
+        .set({
+          restaurantId: existingCart.restaurantId ?? restaurant.id,
+          updatedAt: now,
+        })
         .where(eq(carts.userId, user.id));
     }
 
@@ -371,22 +382,16 @@ export async function removeFromCart(
     }
 
     const remaining = await tx
-      .select({ id: cartItems.id })
+      .select({ restaurantId: dishes.restaurantId })
       .from(cartItems)
+      .innerJoin(dishes, eq(cartItems.dishId, dishes.id))
       .where(eq(cartItems.userId, user.id))
       .limit(1);
 
-    if (remaining.length === 0) {
-      await tx
-        .update(carts)
-        .set({ restaurantId: null, updatedAt: now })
-        .where(eq(carts.userId, user.id));
-    } else {
-      await tx
-        .update(carts)
-        .set({ updatedAt: now })
-        .where(eq(carts.userId, user.id));
-    }
+    await tx
+      .update(carts)
+      .set({ restaurantId: remaining[0]?.restaurantId ?? null, updatedAt: now })
+      .where(eq(carts.userId, user.id));
 
     await tx
       .update(orderConfirmations)

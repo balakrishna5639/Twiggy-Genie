@@ -196,7 +196,6 @@ export const orders = pgTable(
       .references(() => restaurants.id),
     confirmationId: text("confirmation_id")
       .notNull()
-      .unique()
       .references(() => orderConfirmations.id),
     status: orderStatusEnum("status").notNull().default("PLACED"),
     totalRupees: integer("total_rupees").notNull(),

@@ -9,7 +9,11 @@ const ALLERGENS = ["dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree
 const DIETS: DietType[] = ["veg", "jain", "eggetarian", "nonveg"];
 
 interface AuthScreenProps {
-  onAuthenticated: (token: string, user: UserProfile) => void;
+  onAuthenticated: (
+    token: string,
+    user: UserProfile,
+    options?: { needsOnboarding?: boolean }
+  ) => void;
 }
 
 export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
@@ -63,8 +67,6 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
         return;
       }
 
-      const parsedBudget = Math.max(50, Math.trunc(Number(budget) || 500));
-
       // Use Neon Managed Better Auth for browser email/password signup & login.
       if (mode === "signup") {
         const { data: authData, error: authErr } = await authClient.signUp.email({
@@ -88,21 +90,20 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       }
 
       // Bridge the verified Neon Auth session to Twiggy profile + scoped MCP bearer token.
+      // Diet, city/location, budget, and allergens are configured right after sign-up.
       const syncRes = await fetch("/api/auth/neon-session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          mode === "signup"
-            ? { diet, allergens, city, budget: parsedBudget }
-            : {}
-        ),
+        body: JSON.stringify({}),
       });
       const syncData = await syncRes.json();
       if (!syncRes.ok) {
         setError(syncData?.error?.message ?? "Could not sync Twiggy profile.");
         return;
       }
-      onAuthenticated(syncData.token as string, syncData.user as UserProfile);
+      onAuthenticated(syncData.token as string, syncData.user as UserProfile, {
+        needsOnboarding: mode === "signup",
+      });
     } catch {
       setError("Network error. Check that the server is running.");
     } finally {
@@ -200,7 +201,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             </>
           )}
 
-          {mode !== "login" && (
+          {mode === "eval" && (
             <>
               <div className="grid grid-cols-2 gap-3">
                 <div>

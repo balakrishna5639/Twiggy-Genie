@@ -51,16 +51,13 @@ export async function POST(request: Request) {
   const userMessages = body.messages.filter((m) => m.role === "user");
   const lastUserMessage = userMessages[userMessages.length - 1]?.content ?? "";
 
-  // Extract additive session restrictions across all user turns in this conversation.
+  // Extract additive session allergen restrictions across all user turns (never removed).
   const extraAllergens = [
     ...new Set(userMessages.flatMap((m) => extractSpokenAllergens(m.content))),
   ];
-  // Use the most recent explicit spoken budget limit (if any).
-  let spokenMaxBudget: number | null = null;
-  for (const m of userMessages) {
-    const found = extractSpokenBudgetRupees(m.content);
-    if (found !== null) spokenMaxBudget = found;
-  }
+  // Extract spoken budget ONLY from the latest user message so an earlier item's
+  // limit (e.g. "dessert under 300") does NOT leak onto later unrelated requests.
+  const spokenMaxBudget = extractSpokenBudgetRupees(lastUserMessage);
 
   // Server-side approval gate: only a clear affirmative WITHOUT edits approves the active preview.
   if (isExplicitOrderApproval(lastUserMessage)) {
