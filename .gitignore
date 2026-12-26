@@ -11,3 +11,4 @@ eval-results/*.json
 playwright-report/
 test-results/
 .DS_Store
+.neon

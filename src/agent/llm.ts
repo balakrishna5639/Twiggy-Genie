@@ -42,7 +42,7 @@ export function resolveLanguageModel(): ResolvedModel {
         safeNextStep: "Add GEMINI_API_KEY to .env and restart the server.",
       });
     }
-    const modelName = process.env.LLM_MODEL || "gemini-2.5-flash";
+    const modelName = process.env.LLM_MODEL || "gemini-3.5-flash-lite";
     const google = createGoogleGenerativeAI({ apiKey: googleKey });
     return { provider: "google", modelName, model: google(modelName) };
   }

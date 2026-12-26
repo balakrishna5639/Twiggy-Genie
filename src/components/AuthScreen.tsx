@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { authClient } from "@/lib/auth/client";
 import type { DietType, UserProfile } from "@/lib/client-types";
 
 const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"];
@@ -62,31 +63,46 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
         return;
       }
 
-      const endpoint = mode === "login" ? "/api/auth/login" : "/api/auth/signup";
-      const payload =
-        mode === "login"
-          ? { email: email.trim(), password }
-          : {
-              email: email.trim(),
-              password,
-              name: name.trim(),
-              diet,
-              allergens,
-              city,
-              budget: Math.max(50, Math.trunc(Number(budget) || 500)),
-            };
+      const parsedBudget = Math.max(50, Math.trunc(Number(budget) || 500));
 
-      const res = await fetch(endpoint, {
+      // Use Neon Managed Better Auth for browser email/password signup & login.
+      if (mode === "signup") {
+        const { data: authData, error: authErr } = await authClient.signUp.email({
+          email: email.trim(),
+          password,
+          name: name.trim(),
+        });
+        if (authErr || !authData?.user) {
+          setError(authErr?.message ?? "Email sign-up failed.");
+          return;
+        }
+      } else {
+        const { data: authData, error: authErr } = await authClient.signIn.email({
+          email: email.trim(),
+          password,
+        });
+        if (authErr || !authData?.user) {
+          setError(authErr?.message ?? "Invalid email or password.");
+          return;
+        }
+      }
+
+      // Bridge the verified Neon Auth session to Twiggy profile + scoped MCP bearer token.
+      const syncRes = await fetch("/api/auth/neon-session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(
+          mode === "signup"
+            ? { diet, allergens, city, budget: parsedBudget }
+            : {}
+        ),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data?.error?.message ?? "Authentication failed.");
+      const syncData = await syncRes.json();
+      if (!syncRes.ok) {
+        setError(syncData?.error?.message ?? "Could not sync Twiggy profile.");
         return;
       }
-      onAuthenticated(data.token as string, data.user as UserProfile);
+      onAuthenticated(syncData.token as string, syncData.user as UserProfile);
     } catch {
       setError("Network error. Check that the server is running.");
     } finally {

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, LogOut, Send, SlidersHorizontal } from "lucide-react";
+import { authClient } from "@/lib/auth/client";
 import { AuthScreen } from "./AuthScreen";
 import { CartPanel } from "./CartPanel";
 import { OrderTracker } from "./OrderTracker";
@@ -115,6 +116,7 @@ export function GenieWorkspace() {
   }
 
   async function handleLogout() {
+    await authClient.signOut().catch(() => {});
     if (token) {
       await fetch("/api/auth/logout", {
         method: "POST",

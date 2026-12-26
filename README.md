@@ -36,7 +36,7 @@ cp .env.example .env
 | `APP_BASE_URL` | `http://localhost:3000` | Base URL for the Next.js app and eval script |
 | `MCP_SERVER_URL` | `http://localhost:3000/mcp` | Remote Streamable HTTP MCP endpoint used by Genie and smoke tests |
 | `LLM_PROVIDER` | auto | `google`, `groq`, `openrouter`, or `openai` |
-| `LLM_MODEL` | provider default | e.g. `gemini-2.5-flash` |
+| `LLM_MODEL` | provider default | e.g. `gemini-3.5-flash-lite` |
 | `GEMINI_API_KEY` / `GOOGLE_GENERATIVE_AI_API_KEY` | — | Required when `LLM_PROVIDER=google` |
 | `GROQ_API_KEY` | — | Required when `LLM_PROVIDER=groq` |
 | `OPENROUTER_API_KEY` | — | Required when `LLM_PROVIDER=openrouter` |

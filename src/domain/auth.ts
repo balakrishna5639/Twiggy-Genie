@@ -374,3 +374,63 @@ export async function updateUserProfile(
 
   return toAuthUser(updated);
 }
+
+/**
+ * Links an authenticated Neon Managed Better Auth identity to a Twiggy profile row
+ * and issues a scoped SHA-256 hashed bearer token usable on /mcp and REST routes.
+ */
+export async function syncNeonAuthUser(
+  neonUser: { id: string; email: string; name?: string | null },
+  preferences?: {
+    diet?: Diet;
+    allergens?: string[];
+    city?: string;
+    budget?: number;
+  },
+  db: AppDatabase = getDb()
+): Promise<{ user: AuthenticatedUser; token: string; expiresAt: string }> {
+  const email = neonUser.email.trim().toLowerCase();
+  const existing = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, email))
+    .limit(1);
+
+  let profileRow: typeof users.$inferSelect;
+  if (existing.length > 0) {
+    profileRow = existing[0];
+  } else {
+    const cityDefaults = resolveCityDefaults(preferences?.city ?? "Bengaluru");
+    const normalizedAllergens = normalizeAllergens(preferences?.allergens ?? []);
+    if (normalizedAllergens.unknown.length > 0) {
+      throw new DomainError({
+        code: "UNKNOWN_ALLERGEN",
+        message: `Unrecognised allergen(s): ${normalizedAllergens.unknown.join(", ")}.`,
+        safeNextStep:
+          "Use dairy, egg, gluten, peanut, shellfish, soy, tree_nut, or nuts.",
+      });
+    }
+    const [created] = await db
+      .insert(users)
+      .values({
+        id: `nauth_${neonUser.id}`,
+        email,
+        // Password verification is handled by Neon Managed Better Auth.
+        passwordHash: hashPassword(randomBytes(32).toString("base64url")),
+        name: (neonUser.name?.trim() || email.split("@")[0] || "Twiggy User").slice(0, 100),
+        diet: preferences?.diet ?? "veg",
+        allergens: normalizedAllergens.canonical,
+        defaultBudgetRupees: preferences?.budget ?? DEFAULT_BUDGET_RUPEES,
+        city: cityDefaults.city,
+        addressText: cityDefaults.address,
+        lat: cityDefaults.lat,
+        lng: cityDefaults.lng,
+        isEvalUser: false,
+      })
+      .returning();
+    profileRow = created;
+  }
+
+  const { token, expiresAt } = await issueToken(profileRow.id, "session", db);
+  return { user: toAuthUser(profileRow), token, expiresAt: expiresAt.toISOString() };
+}
