@@ -101,6 +101,8 @@ export const SearchRestaurantsOutputSchema = z.object({
   applied_diet: DietSchema,
   applied_allergens: z.array(z.string()),
   enforce_open_hours: z.boolean(),
+  available_cuisines_in_city: z.array(z.string()).optional(),
+  hint: z.string().optional(),
   restaurants: z.array(RestaurantSummarySchema),
 });
 

@@ -58,6 +58,9 @@ export async function connectGenieToMcp(params: {
   const { tools: mcpTools } = await client.listTools();
   const traces: McpToolTraceEvent[] = [];
   const tools: ToolSet = {};
+  // Per-turn cache for identical read-only tool calls to prevent redundant loops & rate limits.
+  const READ_ONLY_TOOLS = new Set(["search_restaurants", "get_menu", "view_cart", "track_order"]);
+  const readCache = new Map<string, unknown>();
 
   for (const mcpTool of mcpTools) {
     const schema = (mcpTool.inputSchema ?? {
@@ -99,6 +102,24 @@ export async function connectGenieToMcp(params: {
               ? inputArgs.max_budget
               : params.spokenMaxBudget;
           inputArgs.max_budget = Math.min(existing, params.spokenMaxBudget);
+        }
+
+        // Deduplicate identical read-only tool calls within the same turn so the LLM
+        // never wastes quota repeating the exact same search.
+        const sortedKey = `${mcpTool.name}:${JSON.stringify(
+          Object.keys(inputArgs)
+            .sort()
+            .reduce<Record<string, unknown>>((acc, k) => {
+              acc[k] = inputArgs[k];
+              return acc;
+            }, {})
+        )}`;
+        if (READ_ONLY_TOOLS.has(mcpTool.name) && readCache.has(sortedKey)) {
+          return {
+            duplicate_call_blocked: true,
+            message:
+              "You already ran this exact tool call in this turn. Do NOT repeat it; answer the user directly from the previous result.",
+          };
         }
 
         const traceId = `tc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -152,6 +173,9 @@ export async function connectGenieToMcp(params: {
           durationMs,
         };
         traces.push(event);
+        if (!isError && READ_ONLY_TOOLS.has(mcpTool.name)) {
+          readCache.set(sortedKey, payload);
+        }
         params.onToolEnd?.(event);
 
         return payload;

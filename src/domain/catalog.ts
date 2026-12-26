@@ -43,7 +43,23 @@ export async function searchRestaurants(
     ...new Set([...mergedAllergens.canonical, ...mergedAllergens.unknown]),
   ].sort();
 
-  // Query restaurants in city (case-insensitive)
+  // Query all open-candidate restaurants in city once so we can also report available cuisines on 0 matches.
+  const allCityRestaurants = await db
+    .select({ cuisine: restaurants.cuisine, isOpen: restaurants.isOpen, openHours: restaurants.openHours })
+    .from(restaurants)
+    .where(sql`lower(${restaurants.city}) = lower(${city})`);
+  const availableCuisines = [
+    ...new Set(
+      allCityRestaurants
+        .filter(
+          (r) =>
+            !openOnly ||
+            evaluateRestaurantOpen({ isOpen: r.isOpen, openHours: r.openHours }, now, enforceOpenHours).isOpenNow
+        )
+        .map((r) => r.cuisine)
+    ),
+  ].sort();
+
   const conditions = [sql`lower(${restaurants.city}) = lower(${city})`];
   if (params.cuisine?.trim()) {
     conditions.push(sql`lower(${restaurants.cuisine}) = lower(${params.cuisine.trim()})`);
@@ -58,6 +74,9 @@ export async function searchRestaurants(
     .where(and(...conditions));
 
   if (rRows.length === 0) {
+    const hint = params.cuisine
+      ? `No ${params.cuisine} restaurants in ${city}. Available cuisines in ${city}: ${availableCuisines.join(", ") || "none"}. Do not retry the same cuisine search; inform the user and offer an available cuisine.`
+      : `No restaurants found in ${city}. Do not retry with identical filters.`;
     return {
       total: 0,
       count: 0,
@@ -67,6 +86,8 @@ export async function searchRestaurants(
       applied_diet: user.diet,
       applied_allergens: appliedAllergens,
       enforce_open_hours: enforceOpenHours,
+      available_cuisines_in_city: availableCuisines,
+      hint,
       restaurants: [],
     };
   }
@@ -107,10 +128,10 @@ export async function searchRestaurants(
     );
     const rDishes = dishesByRestaurant.get(r.id) ?? [];
 
-    const restaurantTextMatches =
-      !queryLower ||
-      r.name.toLowerCase().includes(queryLower) ||
-      r.cuisine.toLowerCase().includes(queryLower);
+    // Match cuisine or dish name strictly for food queries.
+    // Do NOT treat restaurant name alone as a dish match (e.g. "Biryani Express 31" serves Desserts, not Biryani).
+    const cuisineMatches =
+      !queryLower || r.cuisine.toLowerCase().includes(queryLower);
 
     const compatibleDishes = rDishes
       .map((d) => {
@@ -143,7 +164,7 @@ export async function searchRestaurants(
         if (params.max_eta_minutes !== undefined && eta > params.max_eta_minutes) {
           return false;
         }
-        if (queryLower && !restaurantTextMatches) {
+        if (queryLower && !cuisineMatches) {
           return dish.name.toLowerCase().includes(queryLower);
         }
         return true;
@@ -158,10 +179,10 @@ export async function searchRestaurants(
       params.veg_only === true ||
       user.diet !== "nonveg" ||
       appliedAllergens.length > 0 ||
-      (queryLower.length > 0 && !restaurantTextMatches);
+      (queryLower.length > 0 && !cuisineMatches);
 
     if (hasDishFilter && compatibleDishes.length === 0) continue;
-    if (queryLower && !restaurantTextMatches && compatibleDishes.length === 0) continue;
+    if (queryLower && !cuisineMatches && compatibleDishes.length === 0) continue;
 
     compatibleDishes.sort((a, b) => a.eta - b.eta || b.dish.rating - a.dish.rating);
     const minEta =
@@ -225,6 +246,12 @@ export async function searchRestaurants(
     applied_diet: effectiveDiet,
     applied_allergens: appliedAllergens,
     enforce_open_hours: enforceOpenHours,
+    ...(matched.length === 0
+      ? {
+          available_cuisines_in_city: availableCuisines,
+          hint: `No open restaurants in ${city} match your query/filters. Available cuisines in ${city}: ${availableCuisines.join(", ") || "none"}. Do not repeat the same search; inform the user and offer available options.`,
+        }
+      : {}),
     restaurants: page,
   };
 }
