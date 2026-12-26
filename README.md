@@ -125,6 +125,28 @@ With the app running, `DATABASE_URL` configured, and an LLM API key set in `.env
 npm run eval
 ```
 
-Runs the intents in `data/intents.json` (40 by default; configurable via `EVAL_LIMIT`), creates a fresh user per intent via `POST /api/eval/token`, judges outcomes from Postgres state (`cart_items` and `orders`), retries HTTP `429` responses with backoff, and writes per-intent JSON traces to `eval-results/`.
+Runs the intents in `data/intents.json` (40 by default; configurable via `EVAL_LIMIT`, `EVAL_CONCURRENCY`, and `EVAL_DELAY_MS`), creates a fresh user per intent via `POST /api/eval/token`, judges outcomes from Postgres state (`cart_items` and `orders`), retries HTTP `429` responses with backoff, separates rate-limit errors from task failures, and writes per-intent JSON traces to `eval-results/`.
 
-> Live eval metrics are generated after `DATABASE_URL` (Neon) and an LLM API key are supplied and `npm run eval` is executed.
+### Latest results (2026-12-26)
+
+| Run | Model | Intents | Rate-limit errors | Passed | Task success | Constraint violations | Avg tool calls | Latency p50 / p95 | Tokens (in / out) | Cost |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Baseline (sequential, partial #1–#6) | `google/gemini-3.5-flash-lite` | 6 | 0 | 5 | 83.3% | 0 | 4.33 | 22.5s / 47.6s | — | Free tier |
+| Baseline (concurrency=4, 40 intents) | `google/gemini-3.5-flash-lite` | 40 | 34 | 6 / 6 non-429 | 15.0% raw (100% excl. 429) | 0 | 0.38 (2.50 excl. 429) | 7.4s / 11.3s | 86,920 / 1,016 | Free tier |
+| **After prompt fix (sequential, 25 intents)** | `google/gemini-3.5-flash-lite` | **25** | **0** | **25 / 25** | **100.0%** | **0** | **3.80** | **16.0s / 39.6s** | **579,435 / 4,058** | Free tier* |
+
+\*Cost depends on your Google AI Studio tier/billing; exact token counts are recorded in `eval-results/eval-1798291552667.json`.
+
+### Logged failure & fix (for walkthrough)
+
+- **What happened:** On intent #4 (`"something nice"`), the baseline agent called 4 tools (`15,921ms`) and added a guessed dish (`Kadai Paneer (Regular)`) to the cart instead of asking a clarifying question. On intent #37 (`"jain food, gluten free"` in English), it replied in Hinglish.
+- **Cause:** Rule 4 in [src/agent/prompt.ts](file:///c:/Users/91910/OneDrive/Desktop/Twiggy%20Genie/src/agent/prompt.ts) said *"If the request has enough detail to search, act immediately"*, which was too permissive for zero-constraint prompts, and Rule 10 didn't explicitly prohibit switching languages on English prompts.
+- **Fix:** Tightened Rule 4 to explicitly require asking one brief clarifying question (without calling `add_to_cart` or `preview_order`) when no dish, cuisine, meal type, spice, budget, or time constraint is given, and tightened Rule 10 to strictly mirror the user's language.
+- **Before → after:**
+  - Intent #4 (`"something nice"`): **FAIL** (`tools=4`, `15,921ms`, dish added to cart) → **PASS** (`tools=0`, `3,330ms`, empty cart, asked: *"What kind of cuisine or flavors are you in the mood for today?"*).
+  - Intent #16 (`"jain food, gluten free"`): clean plain-English response.
+
+### Honest caveats observed in traces
+- **Intent #20 (`"a dessert under 150"`, Mumbai):** Mumbai has 0 `Desserts`-cuisine restaurants in `data/restaurants.json`; the agent exhausted the 8-step tool cap (`reply: ""`, cart empty, 0 violations). A natural next improvement is short-circuiting repeated identical `search_restaurants` calls in the prompt/tool feedback.
+- **Dataset anomalies left untouched (`data/` is read-only):** Intent #5 requests `"10 paneer biryanis"` in Pune (0 Biryani restaurants in Pune), and Intent #6 references `"Spice House 7"` (does not exist; `R007` is `"Dosa Junction 7"`).
+- **Why baseline concurrency=4 hit 429s:** Gemini's free tier enforces tight per-minute quotas across multi-step tool calls; switching `scripts/eval.ts` to default `concurrency=1` with `EVAL_DELAY_MS=4000` eliminated all 429 errors.

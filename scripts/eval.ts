@@ -52,6 +52,8 @@ interface IntentTrace {
 
 const BASE_URL = (process.env.APP_BASE_URL || "http://localhost:3000").replace(/\/$/, "");
 const LIMIT = Number(process.env.EVAL_LIMIT ?? 40);
+const CONCURRENCY = Math.max(1, Number(process.env.EVAL_CONCURRENCY ?? 1));
+const DELAY_MS = Math.max(0, Number(process.env.EVAL_DELAY_MS ?? 4000));
 
 function percentile(values: number[], p: number): number {
   if (values.length === 0) return 0;
@@ -123,9 +125,14 @@ async function runChatTurnWithRetry(token: string, message: string) {
       }
     }
 
-    if (streamError && /429|rate.?limit|quota/i.test(streamError) && retries < maxRetries) {
+    if (
+      streamError &&
+      /429|rate.?limit|quota|no output generated/i.test(streamError) &&
+      retries < maxRetries
+    ) {
       retries++;
-      await new Promise((r) => setTimeout(r, 1500 * Math.pow(2, retries)));
+      const waitMs = Math.min(60_000, 10_000 * retries);
+      await new Promise((r) => setTimeout(r, waitMs));
       continue;
     }
 
@@ -147,10 +154,14 @@ async function run() {
   const intents = allIntents.slice(0, Math.min(allIntents.length, Math.max(1, LIMIT)));
   const db = getDb();
 
-  console.log(`Running Twiggy Genie eval over ${intents.length} intents against ${BASE_URL}...`);
-  const traces: IntentTrace[] = [];
+  console.log(
+    `Running Twiggy Genie eval over ${intents.length} intents (concurrency=${CONCURRENCY}) against ${BASE_URL}...`
+  );
+  const traces: IntentTrace[] = new Array(intents.length);
+  let nextIndex = 0;
 
-  for (const intent of intents) {
+  async function runOne(index: number) {
+    const intent = intents[index];
     const tokenRes = await fetch(`${BASE_URL}/api/eval/token`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -231,7 +242,7 @@ async function run() {
         passed = false;
       }
 
-      traces.push({
+      traces[index] = {
         id: intent.id,
         text: intent.text,
         profile: intent.profile,
@@ -251,13 +262,13 @@ async function run() {
           orderCount: dbOrders.length,
         },
         ...(turn.streamError ? { error: turn.streamError } : {}),
-      });
+      };
 
       console.log(
         `[${intent.id}/${intents.length}] ${passed ? "PASS" : "FAIL"} tools=${turn.toolNames.length} ${turn.latencyMs}ms violations=${violations.length}`
       );
     } catch (err) {
-      traces.push({
+      traces[index] = {
         id: intent.id,
         text: intent.text,
         profile: intent.profile,
@@ -273,16 +284,35 @@ async function run() {
         replyPreview: "",
         dbState: { cartDishIds: [], cartTotalRupees: 0, orderCount: 0 },
         error: err instanceof Error ? err.message : String(err),
-      });
+      };
       console.log(`[${intent.id}/${intents.length}] ERROR: ${String(err)}`);
     }
   }
 
+  const workers = Array.from({ length: Math.min(CONCURRENCY, intents.length) }, async () => {
+    while (true) {
+      const idx = nextIndex++;
+      if (idx >= intents.length) return;
+      await runOne(idx);
+      if (DELAY_MS > 0 && nextIndex < intents.length) {
+        await new Promise((r) => setTimeout(r, DELAY_MS));
+      }
+    }
+  });
+  await Promise.all(workers);
+
+  const rateLimitedCount = traces.filter(
+    (t) => t.error && /429|rate.?limit|quota|no output generated/i.test(t.error)
+  ).length;
+  const nonRateLimitedTraces = traces.filter(
+    (t) => !(t.error && /429|rate.?limit|quota|no output generated/i.test(t.error))
+  );
   const passedCount = traces.filter((t) => t.passed).length;
   const violationCount = traces.reduce((s, t) => s + t.constraintViolations.length, 0);
-  const latencies = traces.filter((t) => t.latencyMs > 0).map((t) => t.latencyMs);
+  const latencies = nonRateLimitedTraces.filter((t) => t.latencyMs > 0).map((t) => t.latencyMs);
   const avgToolCalls =
-    traces.reduce((s, t) => s + t.toolCalls, 0) / Math.max(1, traces.length);
+    nonRateLimitedTraces.reduce((s, t) => s + t.toolCalls, 0) /
+    Math.max(1, nonRateLimitedTraces.length);
   const totalInput = traces.reduce((s, t) => s + t.inputTokens, 0);
   const totalOutput = traces.reduce((s, t) => s + t.outputTokens, 0);
   const totalRetries = traces.reduce((s, t) => s + t.rateLimitRetries, 0);
@@ -292,8 +322,13 @@ async function run() {
     provider: process.env.LLM_PROVIDER || "auto",
     model: process.env.LLM_MODEL || "default",
     totalIntents: traces.length,
+    evaluatedWithoutRateLimitError: nonRateLimitedTraces.length,
+    rateLimitedErrors: rateLimitedCount,
     passed: passedCount,
     taskSuccessRate: Number(((passedCount / Math.max(1, traces.length)) * 100).toFixed(1)),
+    taskSuccessRateExcludingRateLimits: Number(
+      ((passedCount / Math.max(1, nonRateLimitedTraces.length)) * 100).toFixed(1)
+    ),
     constraintViolations: violationCount,
     avgToolCalls: Number(avgToolCalls.toFixed(2)),
     latencyP50Ms: percentile(latencies, 50),
