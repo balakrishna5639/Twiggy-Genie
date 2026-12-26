@@ -5,7 +5,11 @@ import {
   extractSpokenBudgetRupees,
   isExplicitOrderApproval,
 } from "@/agent/approval";
-import { resolveLanguageModel } from "@/agent/llm";
+import {
+  isTransientProviderError,
+  resolveFallbackModel,
+  resolveLanguageModel,
+} from "@/agent/llm";
 import { connectGenieToMcp, resolveMcpUrl } from "@/agent/mcp-client";
 import { buildGenieSystemPrompt } from "@/agent/prompt";
 import { MAX_AGENT_STEPS } from "@/domain/constants";
@@ -17,6 +21,13 @@ import { authenticateRequest, handleRouteError, parseJsonBody } from "@/lib/http
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const HISTORY_WINDOW = 8;
+
+const GREETING_RE = /^(?:hi|hello|hey|namaste|good (?:morning|afternoon|evening)|hola)[!.\s]*$/i;
+const VIEW_CART_RE = /^(?:view|show|check|open|my)\s+(?:my\s+)?cart[.!?]*$/i;
+const TRACK_ORDER_RE = /^(?:track|status(?:\s+of)?)\s+(?:order\s+)?(ord_[a-z0-9]+)[.!?]*$/i;
+const CANCEL_ORDER_RE = /^(?:cancel)\s+(?:order\s+)?(ord_[a-z0-9]+)[.!?]*$/i;
 
 const ChatRequestSchema = z.strictObject({
   messages: z
@@ -30,6 +41,22 @@ const ChatRequestSchema = z.strictObject({
     .max(40),
 });
 
+function formatFastPathCart(cart: Record<string, unknown>): string {
+  const items = Array.isArray(cart.items) ? cart.items : [];
+  if (items.length === 0) {
+    return "Your cart is empty. Tell me what you feel like eating and I will find safe options.";
+  }
+  const total = Number(cart.total_rupees ?? 0);
+  const count = Number(cart.item_count ?? items.length);
+  const eta = cart.eta_minutes;
+  const sep = cart.delivered_separately
+    ? " Items from multiple restaurants will be delivered separately."
+    : "";
+  return `You have ${count} item${count === 1 ? "" : "s"} in your cart totaling ₹${total}${
+    eta ? ` (ETA up to ${eta} min)` : ""
+  }.${sep} Ask me to preview the order whenever you are ready.`;
+}
+
 export async function POST(request: Request) {
   let user;
   let token;
@@ -41,6 +68,125 @@ export async function POST(request: Request) {
     return handleRouteError(err);
   }
 
+  const userMessages = body.messages.filter((m) => m.role === "user");
+  const lastUserMessage = userMessages[userMessages.length - 1]?.content?.trim() ?? "";
+
+  const mcpUrl = resolveMcpUrl(request);
+  const encoder = new TextEncoder();
+
+  // ---- Zero-token code fast paths (still call real /mcp tools, zero DB shortcuts) ----
+  const isGreeting = GREETING_RE.test(lastUserMessage);
+  const isViewCart = VIEW_CART_RE.test(lastUserMessage);
+  const trackMatch = TRACK_ORDER_RE.exec(lastUserMessage);
+  const cancelMatch = CANCEL_ORDER_RE.exec(lastUserMessage);
+
+  if (isGreeting || isViewCart || trackMatch || cancelMatch) {
+    const startedAt = Date.now();
+    const fastStream = new ReadableStream({
+      async start(controller) {
+        const send = (ev: Record<string, unknown>) =>
+          controller.enqueue(encoder.encode(`${JSON.stringify(ev)}\n`));
+
+        let mcpSession: Awaited<ReturnType<typeof connectGenieToMcp>> | null = null;
+        try {
+          if (isGreeting) {
+            send({
+              type: "text-delta",
+              text: `Hi! What would you like to eat in ${user.city}? I'll keep everything within your ${user.diet} profile${
+                user.allergens.length > 0 ? ` and block ${user.allergens.join(", ")}` : ""
+              }.`,
+            });
+            send({
+              type: "done",
+              model: "code/fast-path",
+              latencyMs: Date.now() - startedAt,
+              toolCalls: 0,
+              usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+            });
+            return;
+          }
+
+          mcpSession = await connectGenieToMcp({
+            mcpUrl,
+            bearerToken: token,
+            onToolStart: (ev) => send({ type: "tool-call", ...ev }),
+            onToolEnd: (ev) => {
+              send({ type: "tool-result", ...ev });
+              if (ev.status === "ok" && ev.toolName === "view_cart") {
+                send({ type: "cart-updated", cart: ev.result });
+              }
+              if (ev.status === "ok" && ev.toolName === "cancel_order") {
+                send({ type: "order-updated", order: ev.result });
+              }
+            },
+          });
+
+          if (isViewCart) {
+            const res = (await mcpSession.tools.view_cart.execute?.({}, {
+              toolCallId: "fp_view_cart",
+              messages: [],
+            } as never)) as Record<string, unknown>;
+            send({ type: "text-delta", text: formatFastPathCart(res ?? {}) });
+          } else if (trackMatch) {
+            const res = (await mcpSession.tools.track_order.execute?.(
+              { order_id: trackMatch[1] },
+              { toolCallId: "fp_track_order", messages: [] } as never
+            )) as Record<string, unknown>;
+            const errMsg = (res?.error as { message?: string } | undefined)?.message;
+            send({
+              type: "text-delta",
+              text: errMsg
+                ? errMsg
+                : `Order ${String(res.order_id)} from ${String(res.restaurant_name)} is ${String(res.status)}${
+                    res.remaining_eta_minutes ? ` (~${String(res.remaining_eta_minutes)} min remaining)` : ""
+                  }.`,
+            });
+          } else if (cancelMatch) {
+            const res = (await mcpSession.tools.cancel_order.execute?.(
+              { order_id: cancelMatch[1] },
+              { toolCallId: "fp_cancel_order", messages: [] } as never
+            )) as Record<string, unknown>;
+            const errMsg = (res?.error as { message?: string } | undefined)?.message;
+            send({
+              type: "text-delta",
+              text: errMsg
+                ? errMsg
+                : `Order ${String(res.order_id)} has been cancelled.`,
+            });
+          }
+
+          send({
+            type: "done",
+            model: "code/fast-path",
+            latencyMs: Date.now() - startedAt,
+            toolCalls: mcpSession.traces.length,
+            usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+          });
+        } catch (err) {
+          send({
+            type: "error",
+            message: err instanceof Error ? err.message : "Fast-path request failed.",
+          });
+        } finally {
+          if (mcpSession) await mcpSession.close();
+          try {
+            controller.close();
+          } catch {
+            // client closed
+          }
+        }
+      },
+    });
+
+    return new Response(fastStream, {
+      headers: {
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+      },
+    });
+  }
+
   let resolvedModel;
   try {
     resolvedModel = resolveLanguageModel();
@@ -48,15 +194,11 @@ export async function POST(request: Request) {
     return handleRouteError(err);
   }
 
-  const userMessages = body.messages.filter((m) => m.role === "user");
-  const lastUserMessage = userMessages[userMessages.length - 1]?.content ?? "";
-
-  // Extract additive session allergen restrictions across all user turns (never removed).
+  // Extract additive session allergen restrictions across ALL user turns (never drop a restriction).
   const extraAllergens = [
     ...new Set(userMessages.flatMap((m) => extractSpokenAllergens(m.content))),
   ];
-  // Extract spoken budget ONLY from the latest user message so an earlier item's
-  // limit (e.g. "dessert under 300") does NOT leak onto later unrelated requests.
+  // Extract spoken budget ONLY from the latest user message so earlier limits never leak.
   const spokenMaxBudget = extractSpokenBudgetRupees(lastUserMessage);
 
   // Server-side approval gate: only a clear affirmative WITHOUT edits approves the active preview.
@@ -74,8 +216,13 @@ export async function POST(request: Request) {
     approvedHighValue: Boolean(activeConfirmation?.approvedHighValueAt),
   };
 
-  const mcpUrl = resolveMcpUrl(request);
-  const encoder = new TextEncoder();
+  // Trim LLM conversation history to the last HISTORY_WINDOW messages to cut token cost.
+  const modelMessages: ModelMessage[] = body.messages
+    .slice(-HISTORY_WINDOW)
+    .map((m) => ({
+      role: m.role,
+      content: m.content,
+    }));
 
   const stream = new ReadableStream({
     async start(controller) {
@@ -125,39 +272,62 @@ export async function POST(request: Request) {
           approvalState,
         });
 
-        const modelMessages: ModelMessage[] = body.messages.map((m) => ({
-          role: m.role,
-          content: m.content,
-        }));
+        const runAttempt = async (activeModel: typeof resolvedModel) => {
+          let emittedText = false;
+          let streamErrorMsg: string | null = null;
 
-        const result = streamText({
-          model: resolvedModel.model,
-          system,
-          messages: modelMessages,
-          tools: mcpSession.tools,
-          stopWhen: stepCountIs(MAX_AGENT_STEPS),
-        });
+          const result = streamText({
+            model: activeModel.model,
+            system,
+            messages: modelMessages,
+            tools: mcpSession!.tools,
+            stopWhen: stepCountIs(MAX_AGENT_STEPS),
+          });
 
-        for await (const part of result.fullStream) {
-          if (part.type === "text-delta") {
-            sendEvent({ type: "text-delta", text: part.text });
-          } else if (part.type === "error") {
-            const msg =
-              part.error instanceof Error ? part.error.message : String(part.error);
-            sendEvent({ type: "error", message: msg });
+          for await (const part of result.fullStream) {
+            if (part.type === "text-delta") {
+              emittedText = true;
+              sendEvent({ type: "text-delta", text: part.text });
+            } else if (part.type === "error") {
+              streamErrorMsg =
+                part.error instanceof Error ? part.error.message : String(part.error);
+            }
+          }
+
+          const usage = await result.totalUsage;
+          return { emittedText, streamErrorMsg, usage };
+        };
+
+        let activeModel = resolvedModel;
+        let attempt = await runAttempt(activeModel);
+
+        // Transparently fail over once on transient provider errors (429 / 503 / high demand)
+        // when no text was emitted yet and a fallback provider API key is configured.
+        if (
+          attempt.streamErrorMsg &&
+          !attempt.emittedText &&
+          isTransientProviderError(attempt.streamErrorMsg)
+        ) {
+          const fallback = resolveFallbackModel(resolvedModel.provider);
+          if (fallback) {
+            activeModel = fallback;
+            attempt = await runAttempt(fallback);
           }
         }
 
-        const usage = await result.totalUsage;
+        if (attempt.streamErrorMsg) {
+          sendEvent({ type: "error", message: attempt.streamErrorMsg });
+        }
+
         sendEvent({
           type: "done",
-          model: `${resolvedModel.provider}/${resolvedModel.modelName}`,
+          model: `${activeModel.provider}/${activeModel.modelName}`,
           latencyMs: Date.now() - startedAt,
           toolCalls: mcpSession.traces.length,
           usage: {
-            inputTokens: usage?.inputTokens ?? 0,
-            outputTokens: usage?.outputTokens ?? 0,
-            totalTokens: usage?.totalTokens ?? 0,
+            inputTokens: attempt.usage?.inputTokens ?? 0,
+            outputTokens: attempt.usage?.outputTokens ?? 0,
+            totalTokens: attempt.usage?.totalTokens ?? 0,
           },
         });
       } catch (err) {

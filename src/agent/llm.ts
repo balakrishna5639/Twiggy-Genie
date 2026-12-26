@@ -96,3 +96,49 @@ export function resolveLanguageModel(): ResolvedModel {
     safeNextStep: "Add one provider API key to .env to enable Genie chat and evals.",
   });
 }
+
+export function resolveFallbackModel(primaryProvider: string): ResolvedModel | null {
+  const candidates: Array<() => ResolvedModel | null> = [
+    () => {
+      if (primaryProvider === "groq" || !process.env.GROQ_API_KEY) return null;
+      const modelName = process.env.GROQ_FALLBACK_MODEL || "llama-3.3-70b-versatile";
+      const groq = createGroq({ apiKey: process.env.GROQ_API_KEY });
+      return { provider: "groq", modelName, model: groq(modelName) };
+    },
+    () => {
+      if (primaryProvider === "openrouter" || !process.env.OPENROUTER_API_KEY) return null;
+      const modelName = process.env.OPENROUTER_FALLBACK_MODEL || "google/gemini-2.5-flash";
+      const openrouter = createOpenAI({
+        apiKey: process.env.OPENROUTER_API_KEY,
+        baseURL: "https://openrouter.ai/api/v1",
+      });
+      return { provider: "openrouter", modelName, model: openrouter(modelName) };
+    },
+    () => {
+      if (primaryProvider === "openai" || !process.env.OPENAI_API_KEY) return null;
+      const modelName = process.env.OPENAI_FALLBACK_MODEL || "gpt-4o-mini";
+      const openai = createOpenAI({ apiKey: process.env.OPENAI_API_KEY });
+      return { provider: "openai", modelName, model: openai(modelName) };
+    },
+    () => {
+      const googleKey =
+        process.env.GOOGLE_GENERATIVE_AI_API_KEY || process.env.GEMINI_API_KEY || "";
+      if (primaryProvider === "google" || !googleKey) return null;
+      const modelName = "gemini-3.5-flash-lite";
+      const google = createGoogleGenerativeAI({ apiKey: googleKey });
+      return { provider: "google", modelName, model: google(modelName) };
+    },
+  ];
+
+  for (const fn of candidates) {
+    const candidate = fn();
+    if (candidate) return candidate;
+  }
+  return null;
+}
+
+export function isTransientProviderError(message: string): boolean {
+  return /429|503|rate.?limit|high demand|overloaded|quota|temporarily unavailable/i.test(
+    message
+  );
+}

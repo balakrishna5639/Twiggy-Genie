@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { getDb, type AppDatabase } from "@/db";
 import { cartItems, carts, dishes, orderConfirmations, restaurants } from "@/db/schema";
 import { getUserById, type AuthenticatedUser } from "./auth";
@@ -41,9 +41,11 @@ export async function viewCart(
     .select({
       item: cartItems,
       dish: dishes,
+      restaurant: restaurants,
     })
     .from(cartItems)
     .innerJoin(dishes, eq(cartItems.dishId, dishes.id))
+    .innerJoin(restaurants, eq(dishes.restaurantId, restaurants.id))
     .where(eq(cartItems.userId, user.id));
 
   if (lines.length === 0) {
@@ -63,12 +65,7 @@ export async function viewCart(
     };
   }
 
-  const rIds = [...new Set(lines.map((l) => l.dish.restaurantId))];
-  const rRows = await db
-    .select()
-    .from(restaurants)
-    .where(inArray(restaurants.id, rIds));
-  const rMap = new Map(rRows.map((r) => [r.id, r]));
+  const rMap = new Map(lines.map((l) => [l.restaurant.id, l.restaurant]));
 
   const sortedLines = [...lines].sort((a, b) =>
     a.dish.restaurantId === b.dish.restaurantId
@@ -179,8 +176,6 @@ export async function addToCart(
   const now = options?.now ?? new Date();
   const enforceOpenHours = options?.enforceOpenHours ?? isEnforceOpenHoursEnabled();
 
-  // Always reload current user profile from DB so mid-session edits take immediate effect.
-  const user = await getUserById(tokenUser.id, db);
   const dishId = params.dish_id.trim().toUpperCase();
   const quantity = params.quantity ?? 1;
   const mode = params.mode ?? "add";
@@ -193,13 +188,18 @@ export async function addToCart(
     });
   }
 
-  const [dish] = await db
-    .select()
-    .from(dishes)
-    .where(eq(dishes.id, dishId))
-    .limit(1);
+  // Reload live profile AND joined dish + restaurant in parallel (always fresh from Postgres).
+  const [user, joinedRows] = await Promise.all([
+    getUserById(tokenUser.id, db),
+    db
+      .select({ dish: dishes, restaurant: restaurants })
+      .from(dishes)
+      .innerJoin(restaurants, eq(dishes.restaurantId, restaurants.id))
+      .where(eq(dishes.id, dishId))
+      .limit(1),
+  ]);
 
-  if (!dish) {
+  if (joinedRows.length === 0) {
     throw new DomainError({
       code: "NOT_FOUND",
       message: `Dish "${params.dish_id}" was not found.`,
@@ -207,19 +207,7 @@ export async function addToCart(
     });
   }
 
-  const [restaurant] = await db
-    .select()
-    .from(restaurants)
-    .where(eq(restaurants.id, dish.restaurantId))
-    .limit(1);
-
-  if (!restaurant) {
-    throw new DomainError({
-      code: "NOT_FOUND",
-      message: `Restaurant "${dish.restaurantId}" for dish "${dish.id}" was not found.`,
-      safeNextStep: "Search for open restaurants and try again.",
-    });
-  }
+  const { dish, restaurant } = joinedRows[0];
 
   // Closed-restaurant check (is_open flag + ENFORCE_OPEN_HOURS IST window)
   const openEval = evaluateRestaurantOpen(

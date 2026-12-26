@@ -57,7 +57,7 @@ export const SearchRestaurantsInputSchema = z.strictObject({
   max_eta_minutes: z.number().int().min(1).max(180).optional().describe("Maximum delivery ETA in minutes"),
   open_only: z.boolean().default(true).describe("Only include restaurants open right now"),
   extra_allergens: z.array(z.string().min(1).max(40)).max(20).optional().describe("Additional session allergen restrictions (additive only; never removes profile restrictions)"),
-  limit: z.number().int().min(1).max(50).default(10).describe("Maximum restaurants to return"),
+  limit: z.number().int().min(1).max(50).default(5).describe("Maximum restaurants to return"),
   offset: z.number().int().min(0).default(0).describe("Offset for pagination"),
 });
 

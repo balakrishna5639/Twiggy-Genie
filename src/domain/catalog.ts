@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb, type AppDatabase } from "@/db";
 import { dishes, restaurants } from "@/db/schema";
 import { mergeAllergens } from "./allergens";
@@ -7,6 +7,79 @@ import { DomainError } from "./errors";
 import { computeEtaMinutes, haversineDistanceKm, roundDistanceKm } from "./geo";
 import { checkDishAllowed, sanitizeUntrustedText } from "./guardrails";
 import { evaluateRestaurantOpen, isEnforceOpenHoursEnabled } from "./time";
+
+type RestaurantRow = typeof restaurants.$inferSelect;
+type DishRow = typeof dishes.$inferSelect;
+
+interface CatalogSnapshot {
+  loadedAt: number;
+  restaurants: RestaurantRow[];
+  restaurantsById: Map<string, RestaurantRow>;
+  restaurantsByCity: Map<string, RestaurantRow[]>;
+  dishesByRestaurant: Map<string, DishRow[]>;
+}
+
+const CATALOG_CACHE_TTL_MS = 5 * 60_000;
+let catalogCache: CatalogSnapshot | null = null;
+let catalogInFlight: Promise<CatalogSnapshot> | null = null;
+
+/** Clears the static catalog cache (useful after re-seeding or in tests). */
+export function invalidateCatalogCache(): void {
+  catalogCache = null;
+}
+
+/**
+ * Loads the static restaurant/dish catalog (120 restaurants, 3,000 dishes) once
+ * per TTL window for read-only discovery (search & menu).
+ * Cart, preview, and place_order ALWAYS read live rows from Postgres.
+ */
+async function getCatalogSnapshot(db: AppDatabase): Promise<CatalogSnapshot> {
+  const now = Date.now();
+  if (catalogCache && now - catalogCache.loadedAt < CATALOG_CACHE_TTL_MS) {
+    return catalogCache;
+  }
+  if (catalogInFlight) {
+    return catalogInFlight;
+  }
+
+  catalogInFlight = (async () => {
+    const [rRows, dRows] = await Promise.all([
+      db.select().from(restaurants),
+      db.select().from(dishes),
+    ]);
+
+    const restaurantsById = new Map<string, RestaurantRow>();
+    const restaurantsByCity = new Map<string, RestaurantRow[]>();
+    for (const r of rRows) {
+      restaurantsById.set(r.id, r);
+      const key = r.city.toLowerCase();
+      const list = restaurantsByCity.get(key) ?? [];
+      list.push(r);
+      restaurantsByCity.set(key, list);
+    }
+
+    const dishesByRestaurant = new Map<string, DishRow[]>();
+    for (const d of dRows) {
+      const list = dishesByRestaurant.get(d.restaurantId) ?? [];
+      list.push(d);
+      dishesByRestaurant.set(d.restaurantId, list);
+    }
+
+    const snapshot: CatalogSnapshot = {
+      loadedAt: Date.now(),
+      restaurants: rRows,
+      restaurantsById,
+      restaurantsByCity,
+      dishesByRestaurant,
+    };
+    catalogCache = snapshot;
+    return snapshot;
+  })().finally(() => {
+    catalogInFlight = null;
+  });
+
+  return catalogInFlight;
+}
 
 export interface SearchRestaurantsParams {
   query?: string;
@@ -27,15 +100,16 @@ export interface SearchRestaurantsParams {
 export async function searchRestaurants(
   user: AuthenticatedUser,
   params: SearchRestaurantsParams,
-  options?: { now?: Date; enforceOpenHours?: boolean; db?: AppDatabase }
+  options?: { now?: Date; enforceOpenHours?: boolean; db?: AppDatabase; bypassCache?: boolean }
 ) {
   const db = options?.db ?? getDb();
   const now = options?.now ?? new Date();
   const enforceOpenHours = options?.enforceOpenHours ?? isEnforceOpenHoursEnabled();
 
   const city = (params.city?.trim() || user.city).trim();
+  const cityKey = city.toLowerCase();
   const openOnly = params.open_only ?? true;
-  const limit = Math.min(Math.max(params.limit ?? 10, 1), 50);
+  const limit = Math.min(Math.max(params.limit ?? 5, 1), 50);
   const offset = Math.max(params.offset ?? 0, 0);
 
   const mergedAllergens = mergeAllergens(user.allergens, params.extra_allergens ?? []);
@@ -43,35 +117,41 @@ export async function searchRestaurants(
     ...new Set([...mergedAllergens.canonical, ...mergedAllergens.unknown]),
   ].sort();
 
-  // Query all open-candidate restaurants in city once so we can also report available cuisines on 0 matches.
-  const allCityRestaurants = await db
-    .select({ cuisine: restaurants.cuisine, isOpen: restaurants.isOpen, openHours: restaurants.openHours })
-    .from(restaurants)
-    .where(sql`lower(${restaurants.city}) = lower(${city})`);
+  const snapshot = options?.bypassCache
+    ? null
+    : await getCatalogSnapshot(db);
+
+  const cityRestaurants = snapshot
+    ? snapshot.restaurantsByCity.get(cityKey) ?? []
+    : (
+        await db
+          .select()
+          .from(restaurants)
+          .where(and(eq(restaurants.city, city)))
+      );
+
   const availableCuisines = [
     ...new Set(
-      allCityRestaurants
+      cityRestaurants
         .filter(
           (r) =>
             !openOnly ||
-            evaluateRestaurantOpen({ isOpen: r.isOpen, openHours: r.openHours }, now, enforceOpenHours).isOpenNow
+            evaluateRestaurantOpen(
+              { isOpen: r.isOpen, openHours: r.openHours },
+              now,
+              enforceOpenHours
+            ).isOpenNow
         )
         .map((r) => r.cuisine)
     ),
   ].sort();
 
-  const conditions = [sql`lower(${restaurants.city}) = lower(${city})`];
-  if (params.cuisine?.trim()) {
-    conditions.push(sql`lower(${restaurants.cuisine}) = lower(${params.cuisine.trim()})`);
-  }
-  if (params.min_rating !== undefined) {
-    conditions.push(sql`${restaurants.rating} >= ${params.min_rating}`);
-  }
-
-  const rRows = await db
-    .select()
-    .from(restaurants)
-    .where(and(...conditions));
+  const cuisineFilter = params.cuisine?.trim().toLowerCase() ?? "";
+  const rRows = cityRestaurants.filter((r) => {
+    if (cuisineFilter && r.cuisine.toLowerCase() !== cuisineFilter) return false;
+    if (params.min_rating !== undefined && r.rating < params.min_rating) return false;
+    return true;
+  });
 
   if (rRows.length === 0) {
     const hint = params.cuisine
@@ -90,19 +170,6 @@ export async function searchRestaurants(
       hint,
       restaurants: [],
     };
-  }
-
-  const rIds = rRows.map((r) => r.id);
-  const dRows = await db
-    .select()
-    .from(dishes)
-    .where(inArray(dishes.restaurantId, rIds));
-
-  const dishesByRestaurant = new Map<string, (typeof dishes.$inferSelect)[]>();
-  for (const dish of dRows) {
-    const list = dishesByRestaurant.get(dish.restaurantId) ?? [];
-    list.push(dish);
-    dishesByRestaurant.set(dish.restaurantId, list);
   }
 
   const queryLower = params.query?.trim().toLowerCase() ?? "";
@@ -126,10 +193,12 @@ export async function searchRestaurants(
     const distanceKm = roundDistanceKm(
       haversineDistanceKm(r.lat, r.lng, user.lat, user.lng)
     );
-    const rDishes = dishesByRestaurant.get(r.id) ?? [];
+    const rDishes = snapshot
+      ? snapshot.dishesByRestaurant.get(r.id) ?? []
+      : await db.select().from(dishes).where(eq(dishes.restaurantId, r.id));
 
     // Match cuisine or dish name strictly for food queries.
-    // Do NOT treat restaurant name alone as a dish match (e.g. "Biryani Express 31" serves Desserts, not Biryani).
+    // Do NOT treat restaurant name alone as a dish match (e.g. "Biryani Express 31" serves Desserts).
     const cuisineMatches =
       !queryLower || r.cuisine.toLowerCase().includes(queryLower);
 
@@ -170,7 +239,6 @@ export async function searchRestaurants(
         return true;
       });
 
-    // Exclude restaurants with zero matching dishes when any dish-level filter or dish query is active
     const hasDishFilter =
       params.max_price !== undefined ||
       params.max_spice !== undefined ||
@@ -211,7 +279,7 @@ export async function searchRestaurants(
       distance_km: distanceKm,
       min_eta_minutes: minEta,
       matching_dish_count: compatibleDishes.length,
-      sample_dishes: compatibleDishes.slice(0, 4).map(({ dish, eta }) => ({
+      sample_dishes: compatibleDishes.slice(0, 3).map(({ dish, eta }) => ({
         id: dish.id,
         name: dish.name,
         price: dish.priceRupees,
@@ -221,8 +289,8 @@ export async function searchRestaurants(
         allergens: dish.allergens,
         eta_minutes: eta,
       })),
-      // Surfaced strictly as capped untrusted data; never used in business logic.
-      untrusted_description: sanitizeUntrustedText(r.description),
+      // Omit raw merchant descriptions from search results to reduce tokens & injection surface.
+      untrusted_description: "",
     });
   }
 
@@ -270,17 +338,23 @@ export interface GetMenuParams {
 export async function getMenu(
   user: AuthenticatedUser,
   params: GetMenuParams,
-  options?: { now?: Date; enforceOpenHours?: boolean; db?: AppDatabase }
+  options?: { now?: Date; enforceOpenHours?: boolean; db?: AppDatabase; bypassCache?: boolean }
 ) {
   const db = options?.db ?? getDb();
   const now = options?.now ?? new Date();
   const enforceOpenHours = options?.enforceOpenHours ?? isEnforceOpenHoursEnabled();
+  const restaurantId = params.restaurant_id.trim().toUpperCase();
 
-  const [r] = await db
-    .select()
-    .from(restaurants)
-    .where(eq(restaurants.id, params.restaurant_id.trim().toUpperCase()))
-    .limit(1);
+  const snapshot = options?.bypassCache ? null : await getCatalogSnapshot(db);
+  const r = snapshot
+    ? snapshot.restaurantsById.get(restaurantId)
+    : (
+        await db
+          .select()
+          .from(restaurants)
+          .where(eq(restaurants.id, restaurantId))
+          .limit(1)
+      )[0];
 
   if (!r) {
     throw new DomainError({
@@ -303,10 +377,9 @@ export async function getMenu(
     ...new Set([...mergedAllergens.canonical, ...mergedAllergens.unknown]),
   ].sort();
 
-  const dRows = await db
-    .select()
-    .from(dishes)
-    .where(eq(dishes.restaurantId, r.id));
+  const dRows = snapshot
+    ? snapshot.dishesByRestaurant.get(r.id) ?? []
+    : await db.select().from(dishes).where(eq(dishes.restaurantId, r.id));
 
   const queryLower = params.query?.trim().toLowerCase() ?? "";
 

@@ -36,7 +36,8 @@ export interface McpServerOptions {
 }
 
 function toolSuccess<T>(data: T) {
-  const text = JSON.stringify(data, null, 2);
+  // Compact JSON cuts LLM input tokens significantly across multi-step tool loops.
+  const text = JSON.stringify(data);
   return {
     content: [{ type: "text" as const, text }],
     structuredContent: data as Record<string, unknown>,
@@ -47,7 +48,7 @@ function toolError(err: unknown) {
   if (isDomainError(err)) {
     return {
       isError: true,
-      content: [{ type: "text" as const, text: JSON.stringify(err.toJSON(), null, 2) }],
+      content: [{ type: "text" as const, text: JSON.stringify(err.toJSON()) }],
     };
   }
   if (err instanceof z.ZodError) {
@@ -56,17 +57,13 @@ function toolError(err: unknown) {
       content: [
         {
           type: "text" as const,
-          text: JSON.stringify(
-            {
-              error: {
-                code: "VALIDATION_ERROR",
-                message: err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "),
-                safe_next_step: "Check argument types and retry.",
-              },
+          text: JSON.stringify({
+            error: {
+              code: "VALIDATION_ERROR",
+              message: err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "),
+              safe_next_step: "Check argument types and retry.",
             },
-            null,
-            2
-          ),
+          }),
         },
       ],
     };
@@ -77,17 +74,13 @@ function toolError(err: unknown) {
     content: [
       {
         type: "text" as const,
-        text: JSON.stringify(
-          {
-            error: {
-              code: "INTERNAL_ERROR",
-              message,
-              safe_next_step: "Try again shortly.",
-            },
+        text: JSON.stringify({
+          error: {
+            code: "INTERNAL_ERROR",
+            message,
+            safe_next_step: "Try again shortly.",
           },
-          null,
-          2
-        ),
+        }),
       },
     ],
   };
@@ -126,7 +119,7 @@ export function createMcpServerForUser(
       try {
         let data = await searchRestaurants(user, args, { now: options.now });
         let parsed = SearchRestaurantsOutputSchema.parse(data);
-        let rendered = JSON.stringify(parsed, null, 2);
+        let rendered = JSON.stringify(parsed);
         // Stay under CHARACTER_LIMIT by returning fewer items cleanly with next_offset
         let count = parsed.restaurants.length;
         while (count > 1 && rendered.length > CHARACTER_LIMIT) {
@@ -170,7 +163,7 @@ export function createMcpServerForUser(
       try {
         const data = await getMenu(user, args, { now: options.now });
         let parsed = GetMenuOutputSchema.parse(data);
-        let rendered = JSON.stringify(parsed, null, 2);
+        let rendered = JSON.stringify(parsed);
         let count = parsed.dishes.length;
         while (count > 1 && rendered.length > CHARACTER_LIMIT) {
           count = Math.max(1, Math.floor(count * 0.75));
