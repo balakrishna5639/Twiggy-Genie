@@ -1,0 +1,705 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Loader2, LogOut, Send, SlidersHorizontal } from "lucide-react";
+import { AuthScreen } from "./AuthScreen";
+import { CartPanel } from "./CartPanel";
+import { OrderTracker } from "./OrderTracker";
+import { PreviewCard } from "./PreviewCard";
+import { ProfileDrawer } from "./ProfileDrawer";
+import { ToolCallCard } from "./ToolCallCard";
+import type {
+  CartState,
+  ChatMessageItem,
+  OrderPreview,
+  OrderRecord,
+  ToolTraceItem,
+  UserProfile,
+} from "@/lib/client-types";
+
+const TOKEN_STORAGE_KEY = "twiggy_genie_token";
+
+const STARTER_PROMPTS = [
+  "Order something spicy under ₹300 that arrives in 30 minutes",
+  "Show me Jain-friendly options near me",
+  "Find South Indian breakfast dishes without peanuts",
+];
+
+export function GenieWorkspace() {
+  const [token, setToken] = useState<string | null>(null);
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [booting, setBooting] = useState(true);
+
+  const [messages, setMessages] = useState<ChatMessageItem[]>([]);
+  const [input, setInput] = useState("");
+  const [streaming, setStreaming] = useState(false);
+
+  const [cart, setCart] = useState<CartState | null>(null);
+  const [cartLoading, setCartLoading] = useState(false);
+  const [cartMutating, setCartMutating] = useState(false);
+
+  const [activeOrder, setActiveOrder] = useState<OrderRecord | null>(null);
+  const [showProfile, setShowProfile] = useState(false);
+  const [mobileTab, setMobileTab] = useState<"chat" | "cart">("chat");
+
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [secondConfirmIds, setSecondConfirmIds] = useState<Record<string, boolean>>({});
+  const [placedByConfirmId, setPlacedByConfirmId] = useState<Record<string, string>>({});
+  const [confirmErrors, setConfirmErrors] = useState<Record<string, string>>({});
+  const [bannerError, setBannerError] = useState<string | null>(null);
+
+  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+
+  const fetchCartAndOrders = useCallback(async (authToken: string) => {
+    setCartLoading(true);
+    try {
+      const [cartRes, ordersRes] = await Promise.all([
+        fetch("/api/cart", { headers: { Authorization: `Bearer ${authToken}` } }),
+        fetch("/api/orders", { headers: { Authorization: `Bearer ${authToken}` } }),
+      ]);
+      if (cartRes.ok) {
+        setCart((await cartRes.json()) as CartState);
+      }
+      if (ordersRes.ok) {
+        const data = (await ordersRes.json()) as { orders: OrderRecord[] };
+        if (data.orders.length > 0) {
+          setActiveOrder(data.orders[0]);
+        }
+      }
+    } finally {
+      setCartLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    async function restoreSession() {
+      const saved = window.localStorage.getItem(TOKEN_STORAGE_KEY);
+      if (!saved) {
+        setBooting(false);
+        return;
+      }
+      try {
+        const res = await fetch("/api/auth/me", {
+          headers: { Authorization: `Bearer ${saved}` },
+        });
+        if (!res.ok) {
+          window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+          setBooting(false);
+          return;
+        }
+        const data = (await res.json()) as { user: UserProfile };
+        setToken(saved);
+        setUser(data.user);
+        await fetchCartAndOrders(saved);
+      } finally {
+        setBooting(false);
+      }
+    }
+    void restoreSession();
+  }, [fetchCartAndOrders]);
+
+  useEffect(() => {
+    scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, streaming]);
+
+  async function handleAuthenticated(newToken: string, profile: UserProfile) {
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, newToken);
+    setToken(newToken);
+    setUser(profile);
+    setMessages([]);
+    setActiveOrder(null);
+    setPlacedByConfirmId({});
+    setSecondConfirmIds({});
+    setConfirmErrors({});
+    await fetchCartAndOrders(newToken);
+  }
+
+  async function handleLogout() {
+    if (token) {
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    }
+    window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    setToken(null);
+    setUser(null);
+    setCart(null);
+    setActiveOrder(null);
+    setMessages([]);
+  }
+
+  async function sendMessage(textRaw?: string) {
+    if (!token || streaming) return;
+    const text = (textRaw ?? input).trim();
+    if (!text) return;
+
+    setBannerError(null);
+    setInput("");
+    const userMsg: ChatMessageItem = {
+      id: `m_u_${Date.now()}`,
+      role: "user",
+      content: text,
+    };
+    const assistantId = `m_a_${Date.now()}`;
+    const assistantPlaceholder: ChatMessageItem = {
+      id: assistantId,
+      role: "assistant",
+      content: "",
+      toolCalls: [],
+    };
+
+    const history = [...messages, userMsg].map((m) => ({
+      role: m.role,
+      content: m.content,
+    }));
+
+    setMessages((prev) => [...prev, userMsg, assistantPlaceholder]);
+    setStreaming(true);
+
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ messages: history }),
+      });
+
+      if (!res.ok || !res.body) {
+        const errData = await res.json().catch(() => null);
+        const msg =
+          errData?.error?.message ?? `Request failed with status ${res.status}.`;
+        setMessages((prev) =>
+          prev.map((m) => (m.id === assistantId ? { ...m, error: msg } : m))
+        );
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          let ev: Record<string, unknown>;
+          try {
+            ev = JSON.parse(line) as Record<string, unknown>;
+          } catch {
+            continue;
+          }
+
+          if (ev.type === "text-delta" && typeof ev.text === "string") {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId ? { ...m, content: m.content + ev.text } : m
+              )
+            );
+          } else if (ev.type === "tool-call") {
+            const trace: ToolTraceItem = {
+              id: String(ev.id),
+              toolName: String(ev.toolName),
+              args: (ev.args as Record<string, unknown>) ?? {},
+              status: "pending",
+            };
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? { ...m, toolCalls: [...(m.toolCalls ?? []), trace] }
+                  : m
+              )
+            );
+          } else if (ev.type === "tool-result") {
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (m.id !== assistantId) return m;
+                const nextCalls = (m.toolCalls ?? []).map((tc) =>
+                  tc.id === String(ev.id)
+                    ? {
+                        ...tc,
+                        status: (ev.status as "ok" | "error") ?? "ok",
+                        errorCode:
+                          typeof ev.errorCode === "string" ? ev.errorCode : undefined,
+                        result: ev.result,
+                        durationMs:
+                          typeof ev.durationMs === "number" ? ev.durationMs : undefined,
+                      }
+                    : tc
+                );
+                return { ...m, toolCalls: nextCalls };
+              })
+            );
+          } else if (ev.type === "cart-updated" && ev.cart) {
+            setCart(ev.cart as CartState);
+          } else if (ev.type === "preview" && ev.preview) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? { ...m, preview: ev.preview as OrderPreview }
+                  : m
+              )
+            );
+          } else if (ev.type === "order-placed" && ev.order) {
+            const placed = ev.order as OrderRecord;
+            setActiveOrder(placed);
+            void fetchCartAndOrders(token);
+          } else if (ev.type === "order-updated" && ev.order) {
+            setActiveOrder(ev.order as OrderRecord);
+          } else if (ev.type === "error" && typeof ev.message === "string") {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId ? { ...m, error: ev.message as string } : m
+              )
+            );
+          } else if (ev.type === "done") {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? {
+                      ...m,
+                      meta: {
+                        model: String(ev.model ?? ""),
+                        latencyMs: Number(ev.latencyMs ?? 0),
+                        toolCalls: Number(ev.toolCalls ?? 0),
+                      },
+                    }
+                  : m
+              )
+            );
+          }
+        }
+      }
+    } catch {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantId
+            ? { ...m, error: "Connection lost while streaming response." }
+            : m
+        )
+      );
+    } finally {
+      setStreaming(false);
+    }
+  }
+
+  async function handleUpdateQty(dishId: string, nextQty: number) {
+    if (!token) return;
+    setBannerError(null);
+    setCartMutating(true);
+    try {
+      const res = await fetch("/api/cart/items", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ dish_id: dishId, quantity: nextQty, mode: "set" }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setBannerError(data?.error?.message ?? "Failed to update cart item.");
+      } else {
+        setCart(data as CartState);
+      }
+    } finally {
+      setCartMutating(false);
+    }
+  }
+
+  async function handleRemoveItem(dishId: string) {
+    if (!token) return;
+    setBannerError(null);
+    setCartMutating(true);
+    try {
+      const res = await fetch(`/api/cart/items/${encodeURIComponent(dishId)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setBannerError(data?.error?.message ?? "Failed to remove item.");
+      } else {
+        setCart(data as CartState);
+      }
+    } finally {
+      setCartMutating(false);
+    }
+  }
+
+  async function handleClearCart() {
+    if (!token) return;
+    setBannerError(null);
+    setCartMutating(true);
+    try {
+      const res = await fetch("/api/cart", {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        setCart((await res.json()) as CartState);
+      }
+    } finally {
+      setCartMutating(false);
+    }
+  }
+
+  async function handleManualPreview() {
+    if (!token) return;
+    setBannerError(null);
+    setCartMutating(true);
+    try {
+      const res = await fetch("/api/orders/preview", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setBannerError(data?.error?.message ?? "Could not preview order.");
+      } else {
+        const preview = data as OrderPreview;
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `m_p_${Date.now()}`,
+            role: "assistant",
+            content:
+              "Here is your server-verified order preview. Confirm below to place the order.",
+            preview,
+          },
+        ]);
+        setMobileTab("chat");
+      }
+    } finally {
+      setCartMutating(false);
+    }
+  }
+
+  async function handleConfirmPreview(preview: OrderPreview) {
+    if (!token) return;
+    const id = preview.confirmation_id;
+    setConfirmingId(id);
+    setConfirmErrors((prev) => {
+      const copy = { ...prev };
+      delete copy[id];
+      return copy;
+    });
+    try {
+      const needsSecond = Boolean(secondConfirmIds[id]);
+      const res = await fetch("/api/chat/confirm", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          confirmation_id: id,
+          confirm_high_value: needsSecond,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setConfirmErrors((prev) => ({
+          ...prev,
+          [id]: data?.error?.message ?? "Order confirmation failed.",
+        }));
+        return;
+      }
+      if (data.status === "high_value_confirmation_required") {
+        setSecondConfirmIds((prev) => ({ ...prev, [id]: true }));
+        return;
+      }
+      if (data.status === "placed" && data.order) {
+        const placed = data.order as OrderRecord;
+        setPlacedByConfirmId((prev) => ({ ...prev, [id]: placed.order_id }));
+        setActiveOrder(placed);
+        await fetchCartAndOrders(token);
+      }
+    } catch {
+      setConfirmErrors((prev) => ({
+        ...prev,
+        [id]: "Network error while confirming order.",
+      }));
+    } finally {
+      setConfirmingId(null);
+    }
+  }
+
+  if (booting) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[var(--canvas)]">
+        <div className="flex items-center gap-2 text-sm text-[var(--ink-muted)]">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Loading Twiggy Genie
+        </div>
+      </main>
+    );
+  }
+
+  if (!token || !user) {
+    return <AuthScreen onAuthenticated={handleAuthenticated} />;
+  }
+
+  return (
+    <div className="flex min-h-screen flex-col bg-[var(--canvas)]">
+      <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-[var(--border)] bg-[var(--surface)] px-4 lg:px-6">
+        <div className="flex items-center gap-3">
+          <span className="text-base font-semibold tracking-tight text-[var(--ink)]">
+            Twiggy Genie
+          </span>
+          <span className="hidden rounded-full bg-[var(--surface-subtle)] px-2.5 py-0.5 text-xs text-[var(--ink-muted)] sm:inline-flex">
+            {user.city} · <span className="ml-1 capitalize">{user.diet}</span> · ₹
+            {user.defaultBudgetRupees}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowProfile(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Profile</span>
+            {user.allergens.length > 0 && (
+              <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent)] tabular">
+                {user.allergens.length}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={handleLogout}
+            aria-label="Sign out"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Sign out</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Mobile tab switcher */}
+      <div className="grid grid-cols-2 border-b border-[var(--border)] bg-[var(--surface)] lg:hidden">
+        <button
+          type="button"
+          onClick={() => setMobileTab("chat")}
+          className="py-2.5 text-xs font-medium"
+          style={{
+            color: mobileTab === "chat" ? "var(--accent)" : "var(--ink-muted)",
+            borderBottom:
+              mobileTab === "chat" ? "2px solid var(--accent)" : "2px solid transparent",
+          }}
+        >
+          Chat
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileTab("cart")}
+          className="py-2.5 text-xs font-medium tabular"
+          style={{
+            color: mobileTab === "cart" ? "var(--accent)" : "var(--ink-muted)",
+            borderBottom:
+              mobileTab === "cart" ? "2px solid var(--accent)" : "2px solid transparent",
+          }}
+        >
+          Cart {cart && cart.item_count > 0 ? `(${cart.item_count})` : ""}
+        </button>
+      </div>
+
+      <div className="mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 gap-6 px-4 py-5 lg:grid-cols-12 lg:px-6">
+        {/* Chat pane */}
+        <section
+          className={`flex min-h-[calc(100vh-8rem)] flex-col rounded-xl border border-[var(--border)] bg-[var(--surface)] lg:col-span-7 xl:col-span-8 ${
+            mobileTab === "chat" ? "flex" : "hidden lg:flex"
+          }`}
+        >
+          <div className="flex-1 space-y-5 overflow-y-auto px-4 py-5 sm:px-6">
+            {messages.length === 0 ? (
+              <div className="mx-auto flex h-full max-w-lg flex-col justify-center py-8">
+                <h2 className="text-xl font-semibold tracking-tight text-[var(--ink)]">
+                  What would you like to eat in {user.city}?
+                </h2>
+                <p className="mt-2 text-sm leading-relaxed text-[var(--ink-muted)]">
+                  Active profile: <span className="font-medium capitalize text-[var(--ink)]">{user.diet}</span>
+                  {user.allergens.length > 0
+                    ? `, blocking ${user.allergens.join(", ")}`
+                    : ", no allergens set"}
+                  , default budget ₹{user.defaultBudgetRupees}. Every tool call appears inline.
+                </p>
+                <div className="mt-5 space-y-2">
+                  {STARTER_PROMPTS.map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      onClick={() => void sendMessage(prompt)}
+                      className="block w-full rounded-lg border border-[var(--border)] px-3.5 py-2.5 text-left text-sm text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              messages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={msg.role === "user" ? "flex justify-end" : "space-y-2.5"}
+                >
+                  {msg.role === "user" ? (
+                    <div className="max-w-[85%] rounded-2xl bg-[var(--ink)] px-4 py-2.5 text-sm leading-relaxed text-white">
+                      {msg.content}
+                    </div>
+                  ) : (
+                    <div className="max-w-[92%] space-y-2.5">
+                      {msg.toolCalls && msg.toolCalls.length > 0 && (
+                        <div className="space-y-1.5">
+                          {msg.toolCalls.map((tc) => (
+                            <ToolCallCard key={tc.id} trace={tc} />
+                          ))}
+                        </div>
+                      )}
+
+                      {msg.content && (
+                        <div className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]">
+                          {msg.content}
+                        </div>
+                      )}
+
+                      {!msg.content && !msg.error && streaming && msg.id === messages[messages.length - 1]?.id && (
+                        <div className="flex items-center gap-2 text-xs text-[var(--ink-muted)]">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          Working through MCP tools...
+                        </div>
+                      )}
+
+                      {msg.preview && (
+                        <PreviewCard
+                          preview={msg.preview}
+                          needsSecondConfirm={Boolean(
+                            secondConfirmIds[msg.preview.confirmation_id]
+                          )}
+                          confirming={confirmingId === msg.preview.confirmation_id}
+                          placedOrderId={placedByConfirmId[msg.preview.confirmation_id]}
+                          error={confirmErrors[msg.preview.confirmation_id] ?? null}
+                          onConfirm={handleConfirmPreview}
+                        />
+                      )}
+
+                      {msg.error && (
+                        <div
+                          className="rounded-lg px-3 py-2 text-xs"
+                          style={{
+                            backgroundColor: "var(--danger-bg)",
+                            color: "var(--danger-ink)",
+                          }}
+                        >
+                          {msg.error}
+                        </div>
+                      )}
+
+                      {msg.meta && (
+                        <p className="text-[11px] text-[var(--ink-muted)] tabular">
+                          {msg.meta.toolCalls} tool call{msg.meta.toolCalls === 1 ? "" : "s"} ·{" "}
+                          {msg.meta.latencyMs}ms · {msg.meta.model}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+            <div ref={scrollEndRef} />
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void sendMessage();
+            }}
+            className="border-t border-[var(--border)] p-3 sm:p-4"
+          >
+            <div className="flex items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--canvas)] px-3 py-2 focus-within:border-[var(--accent)]">
+              <input
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder="Ask Genie to find dishes, edit your cart, or check an order"
+                disabled={streaming}
+                className="flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={streaming || !input.trim()}
+                aria-label="Send message"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-40"
+              >
+                {streaming ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Send className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+          </form>
+        </section>
+
+        {/* Live cart & order tracker pane */}
+        <aside
+          className={`space-y-4 lg:col-span-5 xl:col-span-4 ${
+            mobileTab === "cart" ? "block" : "hidden lg:block"
+          }`}
+        >
+          {bannerError && (
+            <div
+              className="rounded-lg border border-[#f1c4c4] px-3 py-2 text-xs"
+              style={{ backgroundColor: "var(--danger-bg)", color: "var(--danger-ink)" }}
+            >
+              {bannerError}
+            </div>
+          )}
+
+          <CartPanel
+            cart={cart}
+            loading={cartLoading}
+            mutating={cartMutating}
+            onUpdateQty={handleUpdateQty}
+            onRemove={handleRemoveItem}
+            onClear={handleClearCart}
+            onPreview={handleManualPreview}
+          />
+
+          {activeOrder && token && (
+            <OrderTracker
+              order={activeOrder}
+              token={token}
+              onOrderChange={setActiveOrder}
+            />
+          )}
+        </aside>
+      </div>
+
+      {showProfile && user && token && (
+        <ProfileDrawer
+          user={user}
+          token={token}
+          onClose={() => setShowProfile(false)}
+          onUpdated={(updated) => {
+            setUser(updated);
+            void fetchCartAndOrders(token);
+          }}
+        />
+      )}
+    </div>
+  );
+}
