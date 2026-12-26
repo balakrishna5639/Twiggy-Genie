@@ -127,6 +127,8 @@ export interface OrderRecord {
     note: string;
     occurred_at: string;
   }>;
+  delivered_separately?: boolean;
+  related_order_ids?: string[];
 }
 
 export interface ToolTraceItem {

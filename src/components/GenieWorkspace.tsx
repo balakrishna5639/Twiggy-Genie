@@ -39,14 +39,14 @@ export function GenieWorkspace() {
   const [cartLoading, setCartLoading] = useState(false);
   const [cartMutating, setCartMutating] = useState(false);
 
-  const [activeOrder, setActiveOrder] = useState<OrderRecord | null>(null);
+  const [activeOrders, setActiveOrders] = useState<OrderRecord[]>([]);
   const [showProfile, setShowProfile] = useState(false);
   const [isOnboarding, setIsOnboarding] = useState(false);
   const [mobileTab, setMobileTab] = useState<"chat" | "cart">("chat");
 
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [secondConfirmIds, setSecondConfirmIds] = useState<Record<string, boolean>>({});
-  const [placedByConfirmId, setPlacedByConfirmId] = useState<Record<string, string>>({});
+  const [placedByConfirmId, setPlacedByConfirmId] = useState<Record<string, string[]>>({});
   const [confirmErrors, setConfirmErrors] = useState<Record<string, string>>({});
   const [bannerError, setBannerError] = useState<string | null>(null);
 
@@ -65,7 +65,12 @@ export function GenieWorkspace() {
       if (ordersRes.ok) {
         const data = (await ordersRes.json()) as { orders: OrderRecord[] };
         if (data.orders.length > 0) {
-          setActiveOrder(data.orders[0]);
+          const latestBatch = data.orders.filter(
+            (o) => o.status !== "DELIVERED" && o.status !== "CANCELLED"
+          );
+          setActiveOrders(latestBatch.length > 0 ? latestBatch.slice(0, 3) : [data.orders[0]]);
+        } else {
+          setActiveOrders([]);
         }
       }
     } finally {
@@ -113,7 +118,7 @@ export function GenieWorkspace() {
     setToken(newToken);
     setUser(profile);
     setMessages([]);
-    setActiveOrder(null);
+    setActiveOrders([]);
     setPlacedByConfirmId({});
     setSecondConfirmIds({});
     setConfirmErrors({});
@@ -136,7 +141,7 @@ export function GenieWorkspace() {
     setToken(null);
     setUser(null);
     setCart(null);
-    setActiveOrder(null);
+    setActiveOrders([]);
     setMessages([]);
   }
 
@@ -262,10 +267,16 @@ export function GenieWorkspace() {
             );
           } else if (ev.type === "order-placed" && ev.order) {
             const placed = ev.order as OrderRecord;
-            setActiveOrder(placed);
+            setActiveOrders((prev) => [
+              placed,
+              ...prev.filter((o) => o.order_id !== placed.order_id),
+            ]);
             void fetchCartAndOrders(token);
           } else if (ev.type === "order-updated" && ev.order) {
-            setActiveOrder(ev.order as OrderRecord);
+            const updated = ev.order as OrderRecord;
+            setActiveOrders((prev) =>
+              prev.map((o) => (o.order_id === updated.order_id ? updated : o))
+            );
           } else if (ev.type === "error" && typeof ev.message === "string") {
             setMessages((prev) =>
               prev.map((m) =>
@@ -435,8 +446,15 @@ export function GenieWorkspace() {
       }
       if (data.status === "placed" && data.order) {
         const placed = data.order as OrderRecord;
-        setPlacedByConfirmId((prev) => ({ ...prev, [id]: placed.order_id }));
-        setActiveOrder(placed);
+        const orderIds =
+          placed.related_order_ids && placed.related_order_ids.length > 0
+            ? placed.related_order_ids
+            : [placed.order_id];
+        setPlacedByConfirmId((prev) => ({ ...prev, [id]: orderIds }));
+        setActiveOrders((prev) => [
+          placed,
+          ...prev.filter((o) => o.order_id !== placed.order_id),
+        ]);
         await fetchCartAndOrders(token);
       }
     } catch {
@@ -604,7 +622,7 @@ export function GenieWorkspace() {
                             secondConfirmIds[msg.preview.confirmation_id]
                           )}
                           confirming={confirmingId === msg.preview.confirmation_id}
-                          placedOrderId={placedByConfirmId[msg.preview.confirmation_id]}
+                          placedOrderIds={placedByConfirmId[msg.preview.confirmation_id]}
                           error={confirmErrors[msg.preview.confirmation_id] ?? null}
                           onConfirm={handleConfirmPreview}
                         />
@@ -692,13 +710,20 @@ export function GenieWorkspace() {
             onPreview={handleManualPreview}
           />
 
-          {activeOrder && token && (
-            <OrderTracker
-              order={activeOrder}
-              token={token}
-              onOrderChange={setActiveOrder}
-            />
-          )}
+          {activeOrders.length > 0 &&
+            token &&
+            activeOrders.map((order) => (
+              <OrderTracker
+                key={order.order_id}
+                order={order}
+                token={token}
+                onOrderChange={(updated) =>
+                  setActiveOrders((prev) =>
+                    prev.map((o) => (o.order_id === updated.order_id ? updated : o))
+                  )
+                }
+              />
+            ))}
         </aside>
       </div>
 

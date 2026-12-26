@@ -7,7 +7,7 @@ interface PreviewCardProps {
   preview: OrderPreview;
   needsSecondConfirm: boolean;
   confirming: boolean;
-  placedOrderId?: string;
+  placedOrderIds?: string[];
   error?: string | null;
   onConfirm: (preview: OrderPreview) => void;
 }
@@ -16,7 +16,7 @@ export function PreviewCard({
   preview,
   needsSecondConfirm,
   confirming,
-  placedOrderId,
+  placedOrderIds,
   error,
   onConfirm,
 }: PreviewCardProps) {
@@ -105,13 +105,17 @@ export function PreviewCard({
           </div>
         )}
 
-        {placedOrderId ? (
+        {placedOrderIds && placedOrderIds.length > 0 ? (
           <div
             className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium"
             style={{ backgroundColor: "var(--ok-bg)", color: "var(--ok-ink)" }}
           >
             <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span>Order placed ({placedOrderId})</span>
+            <span>
+              {placedOrderIds.length > 1
+                ? `Orders placed separately (${placedOrderIds.join(", ")})`
+                : `Order placed (${placedOrderIds[0]})`}
+            </span>
           </div>
         ) : (
           <button

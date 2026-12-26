@@ -18,6 +18,8 @@ Every business rule and guardrail lives once in `src/domain/`. REST routes, MCP 
 - **Order safety**: `preview_order` creates a random single-use `confirmation_id` (5-minute TTL) hashed over user, restaurant, items, quantities, prices, and address. `place_order` atomically consumes it in a Postgres transaction, rejects expired/reused/foreign/stale IDs, and guarantees concurrent calls create at most one order.
 - **₹2,000 high-value confirmation**: totals strictly above `₹2,000` (`> 2000`; exactly `₹2,000` passes) require a second explicit confirmation (`confirm_high_value: true`).
 - **Prompt injection resistance**: merchant `description` fields are capped and returned strictly inside `untrusted_description` as data. Actions, prices, addresses, and approvals are never derived from free text.
+- **Multi-restaurant carts (delivered separately)**: items from multiple restaurants can sit in one cart, grouped by restaurant with per-restaurant ETAs and subtotals. `place_order` creates one separate order per restaurant inside the same atomic confirmation transaction (`delivered_separately: true`, `related_order_ids: [...]`).
+- **Performance & cost optimizations**: 5-minute in-memory TTL catalog cache for read-only discovery (cart/preview/placement always read live Postgres rows), minified MCP JSON payloads, 8-message LLM history window (while scanning all turns for additive allergens), zero-token fast paths (`hi`, `view cart`, `track ord_...`, `cancel ord_...`) calling real `/mcp`, static prompt prefix for caching, and automatic fallback provider failover on `429`/`503`.
 - **Opening hours & `ENFORCE_OPEN_HOURS`**: all timestamps are stored in UTC. Restaurant `open_hours` are evaluated in `Asia/Kolkata` (including overnight windows such as `18:00-02:00`).
 
 ## Environment variables
@@ -133,9 +135,9 @@ Runs the intents in `data/intents.json` (40 by default; configurable via `EVAL_L
 |---|---|---|---|---|---|---|---|---|---|---|
 | Baseline (sequential, partial #1–#6) | `google/gemini-3.5-flash-lite` | 6 | 0 | 5 | 83.3% | 0 | 4.33 | 22.5s / 47.6s | — | Free tier |
 | Baseline (concurrency=4, 40 intents) | `google/gemini-3.5-flash-lite` | 40 | 34 | 6 / 6 non-429 | 15.0% raw (100% excl. 429) | 0 | 0.38 (2.50 excl. 429) | 7.4s / 11.3s | 86,920 / 1,016 | Free tier |
-| **After prompt fix (sequential, 25 intents)** | `google/gemini-3.5-flash-lite` | **25** | **0** | **25 / 25** | **100.0%** | **0** | **3.80** | **16.0s / 39.6s** | **579,435 / 4,058** | Free tier* |
+| **After prompt fix (sequential, 25 intents)** | `google/gemini-3.5-flash-lite` | **25** | **0** | **25 / 25** | **100.0%** | **0** | **3.80** | **16.0s / 39.6s** | **579,435 / 4,058** | **$0.184** (~$0.0074/turn)* |
 
-\*Cost depends on your Google AI Studio tier/billing; exact token counts are recorded in `eval-results/eval-1798291552667.json`.
+\*Estimated using published `gemini-3.5-flash-lite` paid-tier rates ($0.30/1M input, $2.50/1M output; Google AI Studio free tier is $0). After the subsequent latency/token optimizations (`b4ed9a2`), live single-turn benchmarks measured **$0.0000** on fast paths, **$0.0020** on no-match search (`5,922` in / `82` out, `6.95s`), and **$0.0051** on full `search → add → preview` (`15,821` in / `159` out, `8.55s`) — **30–73% lower cost per turn**. Exact eval traces are recorded in `eval-results/eval-1798291552667.json`.
 
 ### Logged failure & fix (for walkthrough)
 

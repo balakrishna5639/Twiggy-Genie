@@ -24,10 +24,16 @@ Web UI (Next.js App Router)
 - `geo.ts` — Haversine distance and single `computeEtaMinutes` function used across search, menu, preview, and tracking.
 - `guardrails.ts` — pure checks for diet (`veg`, `jain`, `eggetarian`, `nonveg`), allergens (fail-closed), rupee budgets, `> 2000` high-value threshold, untrusted text capping, and canonical SHA-256 cart hashing.
 - `auth.ts` — `scrypt` password hashing, SHA-256 token hashing, `resolveUserFromToken`, signup/login/logout, profile updates (which invalidate pending confirmations if diet, allergens, or address change), and `createEvalUserAndToken`.
-- `catalog.ts` — `searchRestaurants` and `getMenu` with live profile compatibility evaluation and capped `untrusted_description`.
-- `cart.ts` — `addToCart`, `removeFromCart`, `viewCart`, `clearCart` (every edit invalidates pending confirmation IDs).
-- `orders.ts` — `previewOrder`, atomic `placeOrder` transaction, `trackOrder`, `listUserOrders`, `cancelOrder`, `advanceOrderStatus`, and Genie chat approval tracking.
+- `catalog.ts` — `searchRestaurants` and `getMenu` with a 5-minute in-memory TTL catalog snapshot cache (for read-only discovery only; strict `cuisine`/`dish.name` matching avoids false restaurant-name matches like `"Biryani Express 31"` serving Desserts), live open-hours/profile compatibility evaluation, and `available_cuisines_in_city` hints on empty results.
+- `cart.ts` — `addToCart`, `removeFromCart`, `viewCart`, `clearCart` supporting multi-restaurant carts grouped by restaurant (delivered separately), joined DB queries to minimize roundtrips, and invalidating pending confirmations on every edit.
+- `orders.ts` — `previewOrder`, atomic `placeOrder` transaction (creating one separate order per restaurant for multi-restaurant carts under a single consumed confirmation ID), `trackOrder`, `listUserOrders`, `cancelOrder`, `advanceOrderStatus`, and Genie chat approval tracking.
 - `simulator.ts` — pure lifecycle transition validator (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`, cancel only in `PLACED` or `ACCEPTED`) and timestamp-derived progression so state survives restarts.
+
+## Performance & cost design (`src/agent/` & `src/mcp/`)
+
+- **Zero-token fast paths**: greetings, `view cart`, `track ord_...`, and `cancel ord_...` execute directly in code against the real `/mcp` endpoint (no DB shortcut, 0 LLM tokens).
+- **Compact MCP JSON & prompt caching**: tool outputs are minified JSON, search omits `untrusted_description`, history sent to the LLM is capped at the last 8 messages (while additive `extraAllergens` scan all user turns), and static rules stay at the start of the system prompt.
+- **Duplicate tool call guard & failover**: identical read-only calls inside one turn are deduplicated in `mcp-client.ts`, `MAX_AGENT_STEPS` is capped at `6`, and transient `429`/`503`/`high demand` errors retry once against a configured fallback provider (`GROQ_API_KEY` / `OPENROUTER_API_KEY` / `OPENAI_API_KEY`).
 
 ## Why the confirmation ID lives in code
 
