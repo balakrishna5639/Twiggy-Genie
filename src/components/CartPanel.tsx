@@ -7,6 +7,7 @@ interface CartPanelProps {
   cart: CartState | null;
   loading: boolean;
   mutating: boolean;
+  pulseKey?: number;
   onUpdateQty: (dishId: string, nextQty: number) => void;
   onRemove: (dishId: string) => void;
   onClear: () => void;
@@ -85,6 +86,7 @@ export function CartPanel({
   cart,
   loading,
   mutating,
+  pulseKey = 0,
   onUpdateQty,
   onRemove,
   onClear,
@@ -135,7 +137,12 @@ export function CartPanel({
           <ShoppingBag className="h-4 w-4 text-[var(--accent)]" />
           <h2 className="text-sm font-semibold text-[var(--ink)]">Live cart</h2>
           {cart && cart.item_count > 0 && (
-            <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-medium text-[var(--accent)] tabular">
+            <span
+              key={pulseKey}
+              className={`rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-medium text-[var(--accent)] tabular ${
+                pulseKey > 0 ? "cart-pulse" : ""
+              }`}
+            >
               {cart.item_count}
             </span>
           )}

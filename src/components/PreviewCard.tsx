@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Clock, MapPin } from "lucide-react";
 import type { OrderPreview } from "@/lib/client-types";
 
@@ -12,6 +13,13 @@ interface PreviewCardProps {
   onConfirm: (preview: OrderPreview) => void;
 }
 
+function formatCountdown(msRemaining: number): string {
+  const totalSec = Math.max(0, Math.floor(msRemaining / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
 export function PreviewCard({
   preview,
   needsSecondConfirm,
@@ -20,20 +28,46 @@ export function PreviewCard({
   error,
   onConfirm,
 }: PreviewCardProps) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const isPlaced = Boolean(placedOrderIds && placedOrderIds.length > 0);
+  const expiresMs = new Date(preview.expires_at).getTime();
+  const msRemaining = Number.isFinite(expiresMs) ? expiresMs - nowMs : 0;
+  const isExpired = !isPlaced && msRemaining <= 0;
+
+  useEffect(() => {
+    if (isPlaced) return;
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [isPlaced]);
+
   return (
     <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-4">
       <div className="flex items-start justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <p className="text-sm font-semibold text-[var(--ink)]">
             {preview.delivered_separately && preview.restaurants
               ? `Order preview · ${preview.restaurants.length} restaurants (delivered separately)`
               : `Order preview · ${preview.restaurant.name}`}
           </p>
-          <p className="mt-0.5 text-xs text-[var(--ink-muted)] tabular">
-            Confirmation {preview.confirmation_id}
-          </p>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[var(--ink-muted)] tabular">
+            <span className="truncate">{preview.confirmation_id}</span>
+            {!isPlaced && (
+              <span
+                className="font-medium"
+                style={{
+                  color: isExpired
+                    ? "var(--danger-ink)"
+                    : msRemaining < 60_000
+                      ? "var(--warn-ink)"
+                      : "var(--ink-muted)",
+                }}
+              >
+                {isExpired ? "Expired" : `Expires in ${formatCountdown(msRemaining)}`}
+              </span>
+            )}
+          </div>
         </div>
-        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--ink)] tabular">
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--ink)] tabular">
           <Clock className="h-3 w-3" />
           {preview.delivered_separately ? `Up to ${preview.eta_minutes} min` : `${preview.eta_minutes} min`}
         </span>
@@ -42,9 +76,13 @@ export function PreviewCard({
       <div className="mt-3 divide-y divide-[var(--border)] border-y border-[var(--border)]">
         {preview.restaurants && preview.restaurants.length > 1
           ? preview.restaurants.map((group) => (
-              <div key={group.id} className="py-2">
+              <div
+                key={group.id}
+                className="border-l-2 py-2 pl-3"
+                style={{ borderLeftColor: "var(--accent)" }}
+              >
                 <div className="mb-1 flex items-center justify-between text-xs font-medium text-[var(--ink-muted)] tabular">
-                  <span>{group.name}</span>
+                  <span className="text-[var(--ink)]">{group.name}</span>
                   <span>
                     {group.eta_minutes} min · ₹{group.subtotal_rupees}
                   </span>
@@ -105,30 +143,32 @@ export function PreviewCard({
           </div>
         )}
 
-        {placedOrderIds && placedOrderIds.length > 0 ? (
+        {isPlaced ? (
           <div
             className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium"
             style={{ backgroundColor: "var(--ok-bg)", color: "var(--ok-ink)" }}
           >
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             <span>
-              {placedOrderIds.length > 1
-                ? `Orders placed separately (${placedOrderIds.join(", ")})`
-                : `Order placed (${placedOrderIds[0]})`}
+              {placedOrderIds!.length > 1
+                ? `Orders placed separately (${placedOrderIds!.join(", ")})`
+                : `Order placed (${placedOrderIds![0]})`}
             </span>
           </div>
         ) : (
           <button
             type="button"
-            disabled={confirming}
+            disabled={confirming || isExpired}
             onClick={() => onConfirm(preview)}
-            className="mt-1 w-full rounded-lg bg-[var(--accent)] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
+            className="mt-1 w-full rounded-lg bg-[var(--accent)] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-45"
           >
-            {confirming
-              ? "Confirming..."
-              : needsSecondConfirm
-                ? `Confirm high-value order (₹${preview.total_rupees})`
-                : `Confirm order (₹${preview.total_rupees})`}
+            {isExpired
+              ? "Preview expired — ask to preview again"
+              : confirming
+                ? "Confirming..."
+                : needsSecondConfirm
+                  ? `Confirm high-value order (₹${preview.total_rupees})`
+                  : `Confirm order (₹${preview.total_rupees})`}
           </button>
         )}
       </div>

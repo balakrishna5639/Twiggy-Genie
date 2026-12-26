@@ -46,6 +46,23 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
+@keyframes cartPulse {
+  0% {
+    background-color: var(--accent);
+    color: #ffffff;
+    transform: scale(1.06);
+  }
+  100% {
+    background-color: var(--accent-soft);
+    color: var(--accent);
+    transform: scale(1);
+  }
+}
+
+.cart-pulse {
+  animation: cartPulse 0.65s ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
