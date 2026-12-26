@@ -54,7 +54,7 @@ export const TRAVEL_HANDOFF_MINUTES = 4;
 export const MAX_UNTRUSTED_DESCRIPTION_LENGTH = 240;
 
 /** Max tool steps per Genie chat turn. */
-export const MAX_AGENT_STEPS = 5;
+export const MAX_AGENT_STEPS = 6;
 
 /**
  * Timestamp-derived order simulator durations (seconds since order placed_at).

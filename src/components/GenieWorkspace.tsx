@@ -160,10 +160,12 @@ export function GenieWorkspace() {
       toolCalls: [],
     };
 
-    const history = [...messages, userMsg].map((m) => ({
-      role: m.role,
-      content: m.content,
-    }));
+    const history = [...messages, userMsg]
+      .filter((m) => m.content.trim().length > 0)
+      .map((m) => ({
+        role: m.role,
+        content: m.content,
+      }));
 
     setMessages((prev) => [...prev, userMsg, assistantPlaceholder]);
     setStreaming(true);

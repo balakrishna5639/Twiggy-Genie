@@ -34,7 +34,7 @@ const ChatRequestSchema = z.strictObject({
     .array(
       z.object({
         role: z.enum(["user", "assistant"]),
-        content: z.string().min(1).max(4000),
+        content: z.string().max(4000),
       })
     )
     .min(1)
@@ -68,7 +68,20 @@ export async function POST(request: Request) {
     return handleRouteError(err);
   }
 
-  const userMessages = body.messages.filter((m) => m.role === "user");
+  const nonEmptyMessages = body.messages.filter((m) => m.content.trim().length > 0);
+  if (nonEmptyMessages.length === 0) {
+    return handleRouteError(
+      new z.ZodError([
+        {
+          code: "custom",
+          path: ["messages"],
+          message: "At least one non-empty message is required.",
+        },
+      ])
+    );
+  }
+
+  const userMessages = nonEmptyMessages.filter((m) => m.role === "user");
   const lastUserMessage = userMessages[userMessages.length - 1]?.content?.trim() ?? "";
 
   const mcpUrl = resolveMcpUrl(request);
@@ -216,8 +229,8 @@ export async function POST(request: Request) {
     approvedHighValue: Boolean(activeConfirmation?.approvedHighValueAt),
   };
 
-  // Trim LLM conversation history to the last HISTORY_WINDOW messages to cut token cost.
-  const modelMessages: ModelMessage[] = body.messages
+  // Trim LLM conversation history to the last HISTORY_WINDOW non-empty messages to cut token cost.
+  const modelMessages: ModelMessage[] = nonEmptyMessages
     .slice(-HISTORY_WINDOW)
     .map((m) => ({
       role: m.role,
@@ -317,6 +330,14 @@ export async function POST(request: Request) {
 
         if (attempt.streamErrorMsg) {
           sendEvent({ type: "error", message: attempt.streamErrorMsg });
+        } else if (!attempt.emittedText) {
+          // Never leave a blank assistant bubble when the step cap is reached mid-loop.
+          const lastTool = mcpSession.traces[mcpSession.traces.length - 1];
+          const fallbackText =
+            lastTool?.status === "error"
+              ? `I couldn't complete that step (${lastTool.errorCode ?? "tool error"}). Please try specifying the exact dish ID or restaurant.`
+              : "I ran out of steps while searching. Please name the exact dish or dish ID (for example, D1803) and I'll add it right away.";
+          sendEvent({ type: "text-delta", text: fallbackText });
         }
 
         sendEvent({
