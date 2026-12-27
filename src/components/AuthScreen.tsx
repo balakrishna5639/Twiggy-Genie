@@ -79,6 +79,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const [error, setError] = useState<string | null>(null);
 
   const [storyIndex, setStoryIndex] = useState(0);
+  const [typedLength, setTypedLength] = useState(0);
   const [heroHovered, setHeroHovered] = useState(false);
   const heroRef = useRef<HTMLDivElement | null>(null);
 
@@ -90,15 +91,29 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const imgX = useTransform(springX, [-0.5, 0.5], [14, -14]);
   const imgY = useTransform(springY, [-0.5, 0.5], [10, -10]);
 
+  const activeStory = HERO_STORIES[storyIndex];
+
   useEffect(() => {
     if (heroHovered) return;
     const id = window.setInterval(() => {
       setStoryIndex((prev) => (prev + 1) % HERO_STORIES.length);
+      setTypedLength(0);
     }, STORY_DURATION_MS);
     return () => window.clearInterval(id);
   }, [heroHovered]);
 
-  const activeStory = HERO_STORIES[storyIndex];
+  // Smooth typewriter reveal for each auto-rotating Genie prompt.
+  useEffect(() => {
+    const target = activeStory.quote.length;
+    if (typedLength >= target) return;
+    const stepMs = Math.max(22, Math.min(38, Math.floor(1100 / target)));
+    const id = window.setTimeout(() => {
+      setTypedLength((prev) => Math.min(prev + 1, target));
+    }, stepMs);
+    return () => window.clearTimeout(id);
+  }, [activeStory.quote, typedLength]);
+
+  const typedQuote = activeStory.quote.slice(0, typedLength);
 
   function handleHeroMove(e: React.MouseEvent<HTMLDivElement>) {
     const rect = heroRef.current?.getBoundingClientRect();
@@ -241,19 +256,19 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             }}
           />
 
-          {/* Grounded charcoal scrims so the dishes stay vivid while copy reads crisply */}
+          {/* Grounded charcoal scrims: crisp left-middle readability, vivid food right/bottom */}
           <div
             className="pointer-events-none absolute inset-0"
             style={{
               background:
-                "linear-gradient(180deg, rgba(16,14,12,0.52) 0%, rgba(16,14,12,0.08) 38%, rgba(16,14,12,0.28) 62%, rgba(16,14,12,0.92) 100%)",
+                "linear-gradient(100deg, rgba(16,14,12,0.82) 0%, rgba(16,14,12,0.52) 42%, rgba(16,14,12,0.08) 72%, rgba(16,14,12,0.04) 100%)",
             }}
           />
           <div
             className="pointer-events-none absolute inset-0"
             style={{
               background:
-                "linear-gradient(100deg, rgba(16,14,12,0.68) 0%, rgba(16,14,12,0.16) 55%, rgba(16,14,12,0.06) 100%)",
+                "linear-gradient(180deg, rgba(16,14,12,0.45) 0%, rgba(16,14,12,0.08) 32%, rgba(16,14,12,0.12) 70%, rgba(16,14,12,0.84) 100%)",
             }}
           />
 
@@ -283,48 +298,63 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             </div>
           </motion.div>
 
-          {/* Intentional breathing room so the biryani, paneer & dosa take center stage */}
-          <div className="relative z-10 hidden flex-1 lg:block" />
-
-          {/* Bottom editorial headline + silent auto-rotating story + minimal stats */}
+          {/* Editorial headline + auto-typing prompt anchored cleanly in the open left-middle */}
           <motion.div
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.65, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
-            className="relative z-10 max-w-xl"
+            className="relative z-10 my-10 max-w-sm lg:my-auto lg:max-w-[400px] lg:pb-24"
           >
-            <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl lg:text-[3rem] lg:leading-[1.08]">
-              Order what you crave.
+            <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl lg:text-[2.85rem] lg:leading-[1.08]">
+              Order what
               <br />
-              Safe by design.
+              you crave.
+              <br />
+              <span className="text-white/90">Safe by design.</span>
             </h1>
 
-            {/* Silent auto-rotating editorial highlight (pauses on hover, zero selectors) */}
-            <div className="mt-6 hidden border-l-2 border-[var(--accent)] pl-4 sm:block">
-              <div className="min-h-[68px]">
+            {/* Auto-typing Genie quote line (pauses on hover, zero buttons/cards) */}
+            <div className="mt-7 hidden border-l-2 border-[var(--accent)] pl-4 sm:block">
+              <div className="min-h-[82px]">
                 <AnimatePresence mode="wait">
-                  <motion.div
-                    key={storyIndex}
-                    initial={{ opacity: 0, y: 8 }}
+                  <motion.p
+                    key={activeStory.tag}
+                    initial={{ opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -8 }}
-                    transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.25 }}
+                    className="text-[11px] font-medium uppercase tracking-[0.14em] text-white/60"
                   >
-                    <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-white/60">
-                      {activeStory.tag}
-                    </p>
-                    <p className="mt-1 text-lg font-medium leading-snug text-white">
-                      {activeStory.quote}
-                    </p>
-                    <p className="mt-1 text-xs leading-relaxed text-white/70">
-                      {activeStory.caption}
-                    </p>
-                  </motion.div>
+                    {activeStory.tag}
+                  </motion.p>
+                </AnimatePresence>
+
+                <p className="mt-1.5 min-h-[52px] text-[17px] font-medium leading-snug text-white">
+                  <span>{typedQuote}</span>
+                  <motion.span
+                    aria-hidden="true"
+                    animate={{ opacity: [1, 0, 1] }}
+                    transition={{ duration: 0.85, repeat: Infinity, ease: "linear" }}
+                    className="ml-0.5 inline-block h-[16px] w-[2px] translate-y-[2px] rounded-full bg-[var(--accent)]"
+                  />
+                </p>
+
+                <AnimatePresence mode="wait">
+                  <motion.p
+                    key={storyIndex}
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.35 }}
+                    className="mt-1.5 text-xs leading-relaxed text-white/70"
+                  >
+                    {activeStory.caption}
+                  </motion.p>
                 </AnimatePresence>
               </div>
 
               {/* Passive thin progress hairline (non-interactive) */}
-              <div className="mt-3 flex items-center gap-1.5" aria-hidden="true">
+              <div className="mt-3.5 flex items-center gap-1.5" aria-hidden="true">
                 {HERO_STORIES.map((_, i) => {
                   const isActive = i === storyIndex;
                   const isPast = i < storyIndex;
@@ -356,21 +386,26 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 })}
               </div>
             </div>
+          </motion.div>
 
-            {/* Minimal typographic stat strip */}
-            <div className="mt-6 flex items-center gap-8 border-t border-white/15 pt-4 text-white/90 sm:gap-10">
-              <div>
-                <p className="text-lg font-semibold leading-none tabular">120</p>
-                <p className="mt-1 text-[11px] text-white/60">kitchens</p>
-              </div>
-              <div>
-                <p className="text-lg font-semibold leading-none tabular">3,000</p>
-                <p className="mt-1 text-[11px] text-white/60">dishes</p>
-              </div>
-              <div>
-                <p className="text-lg font-semibold leading-none tabular">6</p>
-                <p className="mt-1 text-[11px] text-white/60">Indian cities</p>
-              </div>
+          {/* Bottom minimal typographic stat strip */}
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.55, delay: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="relative z-10 flex items-center gap-8 border-t border-white/15 pt-4 text-white/90 sm:gap-10"
+          >
+            <div>
+              <p className="text-lg font-semibold leading-none tabular">120</p>
+              <p className="mt-1 text-[11px] text-white/60">kitchens</p>
+            </div>
+            <div>
+              <p className="text-lg font-semibold leading-none tabular">3,000</p>
+              <p className="mt-1 text-[11px] text-white/60">dishes</p>
+            </div>
+            <div>
+              <p className="text-lg font-semibold leading-none tabular">6</p>
+              <p className="mt-1 text-[11px] text-white/60">Indian cities</p>
             </div>
           </motion.div>
         </section>
