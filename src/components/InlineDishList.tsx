@@ -165,8 +165,8 @@ export function InlineDishList({ dishes, onQuickAdd }: InlineDishListProps) {
                   />
                   <div className="min-w-0">
                     <p className="truncate text-xs font-semibold text-[var(--ink)]">{dish.name}</p>
-                    <p className="truncate text-[11px] text-[var(--ink-muted)]">
-                      {dish.restaurantName}
+                    <p className="truncate text-[11px] text-[var(--ink-muted)] tabular">
+                      {dish.restaurantName} · {dish.id}
                     </p>
                   </div>
                 </div>

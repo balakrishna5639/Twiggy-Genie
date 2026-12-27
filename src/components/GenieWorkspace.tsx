@@ -26,7 +26,7 @@ const TOKEN_STORAGE_KEY = "twiggy_genie_token";
 const EMPTY_CART_CHIPS = [
   "Order something spicy under ₹300 that arrives in 30 minutes",
   "Show me Jain-friendly options near me",
-  "Find South Indian breakfast dishes",
+  "South Indian breakfast",
 ];
 
 const ACTIVE_CART_CHIPS = [
@@ -843,7 +843,7 @@ export function GenieWorkspace() {
               {/* Contextual quick chips + pinned composer */}
               <div className="shrink-0 space-y-2 border-t border-[var(--border)] p-3 sm:p-4">
                 {messages.length > 0 && (
-                  <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                  <div className="flex flex-wrap gap-1.5">
                     {quickChips.map((chip) => (
                       <button
                         key={chip}
@@ -874,7 +874,7 @@ export function GenieWorkspace() {
                       onChange={(e) => setInput(e.target.value)}
                       placeholder="Ask Genie to find dishes, edit your cart, or check an order"
                       disabled={streaming}
-                      className="flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                      className="flex-1 border-0 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none focus-visible:outline-none"
                     />
                     <button
                       type="submit"

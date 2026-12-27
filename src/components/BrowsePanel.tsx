@@ -320,13 +320,13 @@ export function BrowsePanel({ token, city, onQuickAdd }: BrowsePanelProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex min-w-[160px] flex-1 items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--canvas)] px-2.5 py-1.5">
+          <div className="flex min-w-[160px] flex-1 items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--canvas)] px-2.5 py-1.5 focus-within:border-[var(--accent)]">
             <Search className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search dish or cuisine"
-              className="w-full bg-transparent text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+              className="w-full border-0 bg-transparent text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none focus-visible:outline-none"
             />
           </div>
 
