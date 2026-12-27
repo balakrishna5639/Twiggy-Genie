@@ -200,7 +200,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
       });
-      const syncData = await syncRes.json();
+      const syncData = await syncRes.json().catch(() => null);
       if (!syncRes.ok) {
         setError(syncData?.error?.message ?? "Could not sync Twiggy profile.");
         return;
@@ -208,8 +208,18 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       onAuthenticated(syncData.token as string, syncData.user as UserProfile, {
         needsOnboarding: mode === "signup",
       });
-    } catch {
-      setError("Network error. Check that the server is running.");
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : typeof (err as { message?: unknown })?.message === "string"
+            ? (err as { message: string }).message
+            : "";
+      if (!msg || /failed to fetch|networkerror|load failed/i.test(msg)) {
+        setError("Network error. Please check your connection and try again.");
+      } else {
+        setError(msg);
+      }
     } finally {
       setLoading(false);
     }
