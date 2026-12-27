@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AnimatePresence,
   motion,
@@ -12,12 +12,9 @@ import {
 import {
   ArrowRight,
   CheckCircle2,
-  Clock,
   Eye,
   EyeOff,
-  Flame,
   Loader2,
-  MapPin,
   ShieldAlert,
   ShieldCheck,
   UtensilsCrossed,
@@ -29,96 +26,36 @@ const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"] 
 const ALLERGENS = ["dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut"] as const;
 const DIETS: DietType[] = ["veg", "jain", "eggetarian", "nonveg"];
 
-interface CityShowcase {
-  city: (typeof CITIES)[number];
-  dishId: string;
-  dish: string;
-  restaurant: string;
-  cuisine: string;
-  price: number;
-  prepMinutes: number;
-  spice: number;
-  jain: boolean;
-  allergens: string[];
+interface HeroStory {
+  quote: string;
+  caption: string;
+  tag: string;
 }
 
-// Real verified rows from data/restaurants.json and data/dishes.json.
-const CITY_SHOWCASES: CityShowcase[] = [
+const HERO_STORIES: HeroStory[] = [
   {
-    city: "Bengaluru",
-    dishId: "D0003",
-    dish: "Rava Upma",
-    restaurant: "Chaat Hub 1",
-    cuisine: "South Indian",
-    price: 343,
-    prepMinutes: 10,
-    spice: 1,
-    jain: true,
-    allergens: ["gluten", "tree_nut"],
+    tag: "Guardrails",
+    quote: "“Something spicy under ₹300, no nuts.”",
+    caption: "Every allergen and diet rule is checked in server code before a dish hits your cart.",
   },
   {
-    city: "Mumbai",
-    dishId: "D0027",
-    dish: "Medu Vada",
-    restaurant: "Dosa Express 2",
-    cuisine: "South Indian",
-    price: 341,
-    prepMinutes: 25,
-    spice: 1,
-    jain: true,
-    allergens: [],
+    tag: "Multi-turn",
+    quote: "“Make it two, and swap paneer for something milder.”",
+    caption: "Edit naturally in English or Hinglish, by chat or voice.",
   },
   {
-    city: "Delhi",
-    dishId: "D0051",
-    dish: "Veg Manchurian",
-    restaurant: "Royal Point 3",
-    cuisine: "Chinese",
-    price: 231,
-    prepMinutes: 15,
-    spice: 2,
-    jain: false,
-    allergens: ["gluten", "soy"],
+    tag: "Multi-kitchen",
+    quote: "“Add dosa and bhel puri to the same order.”",
+    caption: "Delivered separately from each kitchen under one verified checkout preview.",
   },
   {
-    city: "Hyderabad",
-    dishId: "D0079",
-    dish: "Paneer Biryani",
-    restaurant: "Royal Corner 4",
-    cuisine: "Biryani",
-    price: 286,
-    prepMinutes: 10,
-    spice: 4,
-    jain: false,
-    allergens: ["dairy", "tree_nut"],
-  },
-  {
-    city: "Chennai",
-    dishId: "D0128",
-    dish: "Millet Khichdi",
-    restaurant: "Sweet House 6",
-    cuisine: "Healthy",
-    price: 338,
-    prepMinutes: 10,
-    spice: 2,
-    jain: true,
-    allergens: [],
-  },
-  {
-    city: "Pune",
-    dishId: "D0104",
-    dish: "Pav Bhaji",
-    restaurant: "Tadka Junction 5",
-    cuisine: "Street Food",
-    price: 143,
-    prepMinutes: 18,
-    spice: 3,
-    jain: false,
-    allergens: ["gluten", "dairy"],
+    tag: "Confirmation",
+    quote: "“Yes, place it.”",
+    caption: "No order goes through without a server-issued confirmation ID and your approval.",
   },
 ];
 
-type GuardrailDemo = "none" | "nuts" | "jain";
+const STORY_DURATION_MS = 4500;
 
 interface AuthScreenProps {
   onAuthenticated: (
@@ -141,31 +78,27 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [demoGuard, setDemoGuard] = useState<GuardrailDemo>("none");
+  const [storyIndex, setStoryIndex] = useState(0);
+  const [heroHovered, setHeroHovered] = useState(false);
   const heroRef = useRef<HTMLDivElement | null>(null);
 
   // Smooth pointer-driven parallax on the food photography hero.
   const mouseX = useMotionValue(0);
   const mouseY = useMotionValue(0);
-  const springX = useSpring(mouseX, { stiffness: 120, damping: 24 });
-  const springY = useSpring(mouseY, { stiffness: 120, damping: 24 });
+  const springX = useSpring(mouseX, { stiffness: 100, damping: 26 });
+  const springY = useSpring(mouseY, { stiffness: 100, damping: 26 });
   const imgX = useTransform(springX, [-0.5, 0.5], [14, -14]);
   const imgY = useTransform(springY, [-0.5, 0.5], [10, -10]);
-  const cardX = useTransform(springX, [-0.5, 0.5], [-6, 6]);
-  const cardY = useTransform(springY, [-0.5, 0.5], [-4, 4]);
 
-  const activeShowcase =
-    CITY_SHOWCASES.find((s) => s.city === city) ?? CITY_SHOWCASES[0];
+  useEffect(() => {
+    if (heroHovered) return;
+    const id = window.setInterval(() => {
+      setStoryIndex((prev) => (prev + 1) % HERO_STORIES.length);
+    }, STORY_DURATION_MS);
+    return () => window.clearInterval(id);
+  }, [heroHovered]);
 
-  const demoBlockedReason: { code: string; label: string } | null = (() => {
-    if (demoGuard === "nuts" && activeShowcase.allergens.includes("tree_nut")) {
-      return { code: "ALLERGEN_CONFLICT", label: "Contains tree_nut (blocked by 'nuts')" };
-    }
-    if (demoGuard === "jain" && !activeShowcase.jain) {
-      return { code: "DIET_VIOLATION", label: "Not Jain-friendly" };
-    }
-    return null;
-  })();
+  const activeStory = HERO_STORIES[storyIndex];
 
   function handleHeroMove(e: React.MouseEvent<HTMLDivElement>) {
     const rect = heroRef.current?.getBoundingClientRect();
@@ -174,7 +107,12 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     mouseY.set((e.clientY - rect.top) / rect.height - 0.5);
   }
 
+  function handleHeroEnter() {
+    setHeroHovered(true);
+  }
+
   function handleHeroLeave() {
+    setHeroHovered(false);
     mouseX.set(0);
     mouseY.set(0);
   }
@@ -265,37 +203,57 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   return (
     <MotionConfig reducedMotion="user">
       <main className="grid min-h-screen grid-cols-1 bg-[#121110] lg:grid-cols-12">
-        {/* Left Food Editorial Hero Panel */}
+        {/* Left Cinematic Food Hero Panel */}
         <section
           ref={heroRef}
           onMouseMove={handleHeroMove}
+          onMouseEnter={handleHeroEnter}
           onMouseLeave={handleHeroLeave}
-          className="relative flex min-h-[290px] flex-col justify-between overflow-hidden bg-[#121110] p-6 text-white sm:p-8 lg:col-span-7 lg:min-h-screen lg:p-12"
+          className="relative flex min-h-[300px] flex-col justify-between overflow-hidden bg-[#121110] p-6 text-white sm:p-8 lg:col-span-7 lg:min-h-screen lg:p-12"
         >
-          {/* Parallax Food Hero Photo */}
-          <motion.img
-            src="/images/auth-hero.jpg"
-            alt="Steaming saffron biryani, chili-red kadai paneer, crispy masala dosa with chutney and sambar, and flaky paratha on a charcoal stone table"
-            style={{ x: imgX, y: imgY, scale: 1.08 }}
-            initial={{ scale: 1.14, opacity: 0.7 }}
-            animate={{ scale: 1.08, opacity: 1 }}
-            transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
-            className="pointer-events-none absolute inset-0 h-full w-full object-cover object-right select-none"
+          {/* Parallax + subtle breathing Food Hero Photo */}
+          <motion.div
+            style={{ x: imgX, y: imgY }}
+            className="pointer-events-none absolute -inset-6 select-none"
+          >
+            <motion.img
+              src="/images/auth-hero.jpg"
+              alt="Steaming saffron biryani, chili-red kadai paneer, crispy masala dosa with chutney and sambar, and flaky paratha on a charcoal stone table"
+              initial={{ scale: 1.08, opacity: 0.72 }}
+              animate={{ scale: [1.02, 1.07, 1.02], opacity: 1 }}
+              transition={{
+                opacity: { duration: 0.9, ease: [0.22, 1, 0.36, 1] },
+                scale: { duration: 22, repeat: Infinity, ease: "easeInOut" },
+              }}
+              className="h-full w-full object-cover object-center"
+            />
+          </motion.div>
+
+          {/* Subtle ambient warm ember vignette */}
+          <motion.div
+            aria-hidden="true"
+            animate={{ opacity: [0.22, 0.36, 0.22] }}
+            transition={{ duration: 7, repeat: Infinity, ease: "easeInOut" }}
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                "radial-gradient(60% 45% at 72% 48%, rgba(200,67,29,0.22) 0%, rgba(200,67,29,0) 70%)",
+            }}
           />
 
-          {/* Grounded charcoal scrims for effortless text legibility */}
+          {/* Grounded charcoal scrims so the dishes stay vivid while copy reads crisply */}
           <div
             className="pointer-events-none absolute inset-0"
             style={{
               background:
-                "linear-gradient(105deg, rgba(16,14,12,0.88) 0%, rgba(16,14,12,0.52) 48%, rgba(16,14,12,0.12) 100%)",
+                "linear-gradient(180deg, rgba(16,14,12,0.52) 0%, rgba(16,14,12,0.08) 38%, rgba(16,14,12,0.28) 62%, rgba(16,14,12,0.92) 100%)",
             }}
           />
           <div
             className="pointer-events-none absolute inset-0"
             style={{
               background:
-                "linear-gradient(0deg, rgba(16,14,12,0.86) 0%, rgba(16,14,12,0.15) 45%, rgba(16,14,12,0.35) 100%)",
+                "linear-gradient(100deg, rgba(16,14,12,0.68) 0%, rgba(16,14,12,0.16) 55%, rgba(16,14,12,0.06) 100%)",
             }}
           />
 
@@ -303,7 +261,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           <motion.div
             initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
             className="relative z-10 flex items-center justify-between gap-4"
           >
             <div className="flex items-center gap-2.5">
@@ -315,164 +273,104 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               </span>
             </div>
 
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/35 px-3 py-1 text-xs font-medium text-white/90 backdrop-blur-md">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#4ade80]" />
+            <div className="flex items-center gap-2 text-xs font-medium text-white/85">
+              <motion.span
+                animate={{ opacity: [1, 0.35, 1] }}
+                transition={{ duration: 2.4, repeat: Infinity, ease: "easeInOut" }}
+                className="h-1.5 w-1.5 rounded-full bg-[#4ade80]"
+              />
               <span>6 cities live</span>
             </div>
           </motion.div>
 
-          {/* Interactive Dish Preview Card (desktop) */}
-          <div className="relative z-10 my-8 hidden max-w-sm lg:block">
-            <motion.div style={{ x: cardX, y: cardY }}>
-              <AnimatePresence mode="wait">
-                <motion.div
-                  key={`${activeShowcase.city}-${demoGuard}`}
-                  initial={{ opacity: 0, y: 12, scale: 0.98 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -10, scale: 0.98 }}
-                  transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-                  className="rounded-2xl border p-4 shadow-2xl backdrop-blur-md"
-                  style={{
-                    borderColor: demoBlockedReason
-                      ? "rgba(248, 113, 113, 0.45)"
-                      : "rgba(255, 255, 255, 0.16)",
-                    backgroundColor: "rgba(20, 18, 16, 0.72)",
-                  }}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-1.5 text-[11px] text-white/70">
-                        <MapPin className="h-3 w-3 text-[var(--accent)]" />
-                        <span>{activeShowcase.city}</span>
-                        <span>·</span>
-                        <span>{activeShowcase.restaurant}</span>
-                      </div>
-                      <p className="mt-1 text-base font-semibold text-white">
-                        {activeShowcase.dish}
-                      </p>
-                      <div className="mt-1 flex items-center gap-3 text-xs text-white/75 tabular">
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="h-3 w-3" />
-                          {activeShowcase.prepMinutes}m prep
-                        </span>
-                        <span className="inline-flex items-center gap-1">
-                          <Flame
-                            className="h-3 w-3"
-                            style={{
-                              color:
-                                activeShowcase.spice >= 3 ? "#f97316" : "rgba(255,255,255,0.65)",
-                            }}
-                          />
-                          Spice {activeShowcase.spice}/5
-                        </span>
-                        {activeShowcase.jain && (
-                          <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
-                            Jain
-                          </span>
-                        )}
-                      </div>
-                    </div>
+          {/* Intentional breathing room so the biryani, paneer & dosa take center stage */}
+          <div className="relative z-10 hidden flex-1 lg:block" />
 
-                    <div className="text-right">
-                      <p className="text-lg font-semibold text-white tabular">
-                        ₹{activeShowcase.price}
-                      </p>
-                      <p className="text-[10px] text-white/55 tabular">
-                        {activeShowcase.dishId}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/10 pt-2.5 text-xs">
-                    {demoBlockedReason ? (
-                      <span className="inline-flex items-center gap-1.5 font-medium text-red-300">
-                        <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-                        <span>
-                          {demoBlockedReason.code}: {demoBlockedReason.label}
-                        </span>
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1.5 font-medium text-emerald-300">
-                        <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                        <span>Allowed · Server guardrail passed</span>
-                      </span>
-                    )}
-                  </div>
-                </motion.div>
-              </AnimatePresence>
-
-              {/* Interactive Guardrail Demo Switch */}
-              <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 text-[11px] text-white/60">Test guardrail:</span>
-                {(
-                  [
-                    ["none", "Default"],
-                    ["nuts", "No nuts"],
-                    ["jain", "Jain only"],
-                  ] as const
-                ).map(([key, label]) => (
-                  <motion.button
-                    key={key}
-                    type="button"
-                    whileTap={{ scale: 0.94 }}
-                    onClick={() => setDemoGuard(key)}
-                    className="rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors backdrop-blur-sm"
-                    style={{
-                      borderColor:
-                        demoGuard === key ? "var(--accent)" : "rgba(255,255,255,0.2)",
-                      backgroundColor:
-                        demoGuard === key
-                          ? "rgba(200, 67, 29, 0.85)"
-                          : "rgba(0,0,0,0.35)",
-                      color: "#ffffff",
-                    }}
-                  >
-                    {label}
-                  </motion.button>
-                ))}
-              </div>
-            </motion.div>
-          </div>
-
-          {/* Bottom editorial copy + interactive city switcher */}
+          {/* Bottom editorial headline + silent auto-rotating story + minimal stats */}
           <motion.div
-            initial={{ opacity: 0, y: 14 }}
+            initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
-            className="relative z-10 max-w-lg"
+            transition={{ duration: 0.65, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
+            className="relative z-10 max-w-xl"
           >
-            <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl lg:text-[2.75rem] lg:leading-[1.12]">
-              Order what you crave. Safe by design.
+            <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl lg:text-[3rem] lg:leading-[1.08]">
+              Order what you crave.
+              <br />
+              Safe by design.
             </h1>
-            <p className="mt-3 hidden text-sm leading-relaxed text-white/75 sm:block">
-              Chat or speak your order across 120 kitchens and 3,000 dishes. Diet,
-              allergens, budgets, and separate multi-restaurant deliveries are
-              checked in code on every step.
-            </p>
 
-            {/* City selector pills */}
-            <div className="mt-5 flex flex-wrap gap-1.5">
-              {CITIES.map((c) => {
-                const active = city === c;
-                return (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setCity(c)}
-                    className="relative rounded-full px-3 py-1 text-xs font-medium transition-colors"
-                    style={{ color: active ? "#141210" : "rgba(255,255,255,0.82)" }}
+            {/* Silent auto-rotating editorial highlight (pauses on hover, zero selectors) */}
+            <div className="mt-6 hidden border-l-2 border-[var(--accent)] pl-4 sm:block">
+              <div className="min-h-[68px]">
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={storyIndex}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -8 }}
+                    transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
                   >
-                    {active && (
-                      <motion.span
-                        layoutId="hero-city-pill"
-                        transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                        className="absolute inset-0 rounded-full bg-white"
-                      />
-                    )}
-                    <span className="relative z-10">{c}</span>
-                  </button>
-                );
-              })}
+                    <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-white/60">
+                      {activeStory.tag}
+                    </p>
+                    <p className="mt-1 text-lg font-medium leading-snug text-white">
+                      {activeStory.quote}
+                    </p>
+                    <p className="mt-1 text-xs leading-relaxed text-white/70">
+                      {activeStory.caption}
+                    </p>
+                  </motion.div>
+                </AnimatePresence>
+              </div>
+
+              {/* Passive thin progress hairline (non-interactive) */}
+              <div className="mt-3 flex items-center gap-1.5" aria-hidden="true">
+                {HERO_STORIES.map((_, i) => {
+                  const isActive = i === storyIndex;
+                  const isPast = i < storyIndex;
+                  return (
+                    <div
+                      key={i}
+                      className="h-[2px] w-9 overflow-hidden rounded-full bg-white/20"
+                    >
+                      {isActive ? (
+                        <motion.div
+                          key={`${storyIndex}-${heroHovered ? "paused" : "run"}`}
+                          initial={{ scaleX: heroHovered ? 1 : 0 }}
+                          animate={{ scaleX: 1 }}
+                          transition={{
+                            duration: heroHovered ? 0 : STORY_DURATION_MS / 1000,
+                            ease: "linear",
+                          }}
+                          style={{ transformOrigin: "left" }}
+                          className="h-full w-full bg-[var(--accent)]"
+                        />
+                      ) : (
+                        <div
+                          className="h-full w-full bg-white/70"
+                          style={{ opacity: isPast ? 0.65 : 0 }}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Minimal typographic stat strip */}
+            <div className="mt-6 flex items-center gap-8 border-t border-white/15 pt-4 text-white/90 sm:gap-10">
+              <div>
+                <p className="text-lg font-semibold leading-none tabular">120</p>
+                <p className="mt-1 text-[11px] text-white/60">kitchens</p>
+              </div>
+              <div>
+                <p className="text-lg font-semibold leading-none tabular">3,000</p>
+                <p className="mt-1 text-[11px] text-white/60">dishes</p>
+              </div>
+              <div>
+                <p className="text-lg font-semibold leading-none tabular">6</p>
+                <p className="mt-1 text-[11px] text-white/60">Indian cities</p>
+              </div>
             </div>
           </motion.div>
         </section>
