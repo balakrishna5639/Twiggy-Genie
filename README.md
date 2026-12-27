@@ -4,6 +4,20 @@ Twiggy Genie is a full-stack TypeScript food-commerce API, remote Streamable HTT
 
 Every business rule and guardrail lives once in `src/domain/`. REST routes, MCP tools, and the Genie chat agent all call the same layer. Genie connects to `/mcp` over Streamable HTTP using the authenticated user's bearer token—no private shortcuts to the database.
 
+## Live deployment
+
+- **Web app:** https://twiggy-genie-eight-flax.vercel.app
+- **MCP endpoint (Streamable HTTP):** https://twiggy-genie-eight-flax.vercel.app/mcp
+- **Health check:** https://twiggy-genie-eight-flax.vercel.app/api/health
+
+## Test logins
+
+No hardcoded credentials are checked into the repo. Reviewers and automated tests can sign in immediately in three ways:
+
+1. **Test profile tab (fastest in the browser):** Open the live app, switch to **Test profile**, pick a diet / city / budget / allergens, and click **Start test session**.
+2. **Email sign-up:** Open the live app, create an account on **Sign up** (backed by Neon Managed Better Auth), then set diet, city, budget, and allergens in the post-login drawer.
+3. **API bearer token (for MCP clients & hidden tests):** Call `POST /api/eval/token` below.
+
 ## Key guarantees
 
 - **Integer rupees everywhere**: prices, budgets, totals, and thresholds are stored and returned as integer rupees (`INR`), with no paise conversion.
@@ -64,10 +78,12 @@ npm run mcp       # Serves Streamable HTTP at http://127.0.0.1:3001/mcp
 Automated tests and external MCP clients obtain a scoped bearer token from:
 
 ```bash
-curl -X POST http://localhost:3000/api/eval/token \
+curl -X POST https://twiggy-genie-eight-flax.vercel.app/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
+
+*(For local dev, replace the host with `http://localhost:3000`.)*
 
 Response (`201 Created`):
 
@@ -87,11 +103,14 @@ Use that token as `Authorization: Bearer <token>` on `/mcp` and all REST routes.
 npx @modelcontextprotocol/inspector
 ```
 
-Select **Streamable HTTP**, URL `http://localhost:3000/mcp`, and header:
+1. Click **Add Servers**, select **Streamable HTTP**, and set URL to `https://twiggy-genie-eight-flax.vercel.app/mcp`.
+2. In **MCP Inspector v2**, click **Settings** on the server card (not *Edit*) and add header:
 
 ```text
 Authorization: Bearer twb_...
 ```
+
+3. Flip the server toggle to **Connected** to inspect all 10 tools.
 
 ### Claude Desktop / Cursor
 
@@ -99,7 +118,7 @@ Authorization: Bearer twb_...
 {
   "mcpServers": {
     "twiggy": {
-      "url": "http://localhost:3000/mcp",
+      "url": "https://twiggy-genie-eight-flax.vercel.app/mcp",
       "headers": {
         "Authorization": "Bearer twb_..."
       }
