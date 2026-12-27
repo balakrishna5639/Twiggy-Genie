@@ -218,57 +218,21 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   return (
     <MotionConfig reducedMotion="user">
       <main className="grid min-h-screen grid-cols-1 bg-[#121110] lg:grid-cols-12">
-        {/* Left Cinematic Food Hero Panel */}
+        {/* Left Editorial Food Hero Panel: photo breathes clean, copy owns solid ground */}
         <section
           ref={heroRef}
           onMouseMove={handleHeroMove}
           onMouseEnter={handleHeroEnter}
           onMouseLeave={handleHeroLeave}
-          className="relative flex min-h-[300px] flex-col justify-between overflow-hidden bg-[#121110] p-6 text-white sm:p-8 lg:col-span-7 lg:min-h-screen lg:p-12"
+          className="relative flex flex-col justify-between gap-6 overflow-hidden bg-[#141210] p-6 text-white sm:p-8 lg:col-span-7 lg:min-h-screen lg:gap-7 lg:px-12 lg:py-9"
         >
-          {/* Parallax + subtle breathing Food Hero Photo */}
-          <motion.div
-            style={{ x: imgX, y: imgY }}
-            className="pointer-events-none absolute -inset-6 select-none"
-          >
-            <motion.img
-              src="/images/auth-hero.jpg"
-              alt="Steaming saffron biryani, chili-red kadai paneer, crispy masala dosa with chutney and sambar, and flaky paratha on a charcoal stone table"
-              initial={{ scale: 1.08, opacity: 0.72 }}
-              animate={{ scale: [1.02, 1.07, 1.02], opacity: 1 }}
-              transition={{
-                opacity: { duration: 0.9, ease: [0.22, 1, 0.36, 1] },
-                scale: { duration: 22, repeat: Infinity, ease: "easeInOut" },
-              }}
-              className="h-full w-full object-cover object-center"
-            />
-          </motion.div>
-
-          {/* Subtle ambient warm ember vignette */}
-          <motion.div
+          {/* Subtle warm ambient corner glow on dark charcoal canvas */}
+          <div
             aria-hidden="true"
-            animate={{ opacity: [0.22, 0.36, 0.22] }}
-            transition={{ duration: 7, repeat: Infinity, ease: "easeInOut" }}
             className="pointer-events-none absolute inset-0"
             style={{
               background:
-                "radial-gradient(60% 45% at 72% 48%, rgba(200,67,29,0.22) 0%, rgba(200,67,29,0) 70%)",
-            }}
-          />
-
-          {/* Grounded charcoal scrims: crisp left-middle readability, vivid food right/bottom */}
-          <div
-            className="pointer-events-none absolute inset-0"
-            style={{
-              background:
-                "linear-gradient(100deg, rgba(16,14,12,0.82) 0%, rgba(16,14,12,0.52) 42%, rgba(16,14,12,0.08) 72%, rgba(16,14,12,0.04) 100%)",
-            }}
-          />
-          <div
-            className="pointer-events-none absolute inset-0"
-            style={{
-              background:
-                "linear-gradient(180deg, rgba(16,14,12,0.45) 0%, rgba(16,14,12,0.08) 32%, rgba(16,14,12,0.12) 70%, rgba(16,14,12,0.84) 100%)",
+                "radial-gradient(55% 45% at 80% 15%, rgba(200,67,29,0.14) 0%, rgba(200,67,29,0) 70%), radial-gradient(45% 40% at 15% 88%, rgba(255,255,255,0.03) 0%, rgba(255,255,255,0) 70%)",
             }}
           />
 
@@ -276,7 +240,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           <motion.div
             initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
             className="relative z-10 flex items-center justify-between gap-4"
           >
             <div className="flex items-center gap-2.5">
@@ -288,7 +252,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               </span>
             </div>
 
-            <div className="flex items-center gap-2 text-xs font-medium text-white/85">
+            <div className="flex items-center gap-2 text-xs font-medium text-white/75">
               <motion.span
                 animate={{ opacity: [1, 0.35, 1] }}
                 transition={{ duration: 2.4, repeat: Infinity, ease: "easeInOut" }}
@@ -298,114 +262,138 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             </div>
           </motion.div>
 
-          {/* Editorial headline + auto-typing prompt anchored cleanly in the open left-middle */}
+          {/* Unobstructed Framed Food Photography */}
           <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.65, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
-            className="relative z-10 my-10 max-w-sm lg:my-auto lg:max-w-[400px] lg:pb-24"
+            initial={{ opacity: 0, y: 12, scale: 0.99 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+            className="relative z-10 flex-1 overflow-hidden rounded-2xl border border-white/10 bg-[#1b1815] shadow-2xl min-h-[210px] sm:min-h-[260px] lg:min-h-[250px]"
           >
-            <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl lg:text-[2.85rem] lg:leading-[1.08]">
-              Order what
-              <br />
-              you crave.
-              <br />
-              <span className="text-white/90">Safe by design.</span>
-            </h1>
-
-            {/* Auto-typing Genie quote line (pauses on hover, zero buttons/cards) */}
-            <div className="mt-7 hidden border-l-2 border-[var(--accent)] pl-4 sm:block">
-              <div className="min-h-[82px]">
-                <AnimatePresence mode="wait">
-                  <motion.p
-                    key={activeStory.tag}
-                    initial={{ opacity: 0, y: 4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -4 }}
-                    transition={{ duration: 0.25 }}
-                    className="text-[11px] font-medium uppercase tracking-[0.14em] text-white/60"
-                  >
-                    {activeStory.tag}
-                  </motion.p>
-                </AnimatePresence>
-
-                <p className="mt-1.5 min-h-[52px] text-[17px] font-medium leading-snug text-white">
-                  <span>{typedQuote}</span>
-                  <motion.span
-                    aria-hidden="true"
-                    animate={{ opacity: [1, 0, 1] }}
-                    transition={{ duration: 0.85, repeat: Infinity, ease: "linear" }}
-                    className="ml-0.5 inline-block h-[16px] w-[2px] translate-y-[2px] rounded-full bg-[var(--accent)]"
-                  />
-                </p>
-
-                <AnimatePresence mode="wait">
-                  <motion.p
-                    key={storyIndex}
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    transition={{ duration: 0.35 }}
-                    className="mt-1.5 text-xs leading-relaxed text-white/70"
-                  >
-                    {activeStory.caption}
-                  </motion.p>
-                </AnimatePresence>
-              </div>
-
-              {/* Passive thin progress hairline (non-interactive) */}
-              <div className="mt-3.5 flex items-center gap-1.5" aria-hidden="true">
-                {HERO_STORIES.map((_, i) => {
-                  const isActive = i === storyIndex;
-                  const isPast = i < storyIndex;
-                  return (
-                    <div
-                      key={i}
-                      className="h-[2px] w-9 overflow-hidden rounded-full bg-white/20"
-                    >
-                      {isActive ? (
-                        <motion.div
-                          key={`${storyIndex}-${heroHovered ? "paused" : "run"}`}
-                          initial={{ scaleX: heroHovered ? 1 : 0 }}
-                          animate={{ scaleX: 1 }}
-                          transition={{
-                            duration: heroHovered ? 0 : STORY_DURATION_MS / 1000,
-                            ease: "linear",
-                          }}
-                          style={{ transformOrigin: "left" }}
-                          className="h-full w-full bg-[var(--accent)]"
-                        />
-                      ) : (
-                        <div
-                          className="h-full w-full bg-white/70"
-                          style={{ opacity: isPast ? 0.65 : 0 }}
-                        />
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+            <motion.div
+              style={{ x: imgX, y: imgY }}
+              className="pointer-events-none absolute -inset-4 select-none"
+            >
+              <motion.img
+                src="/images/auth-hero.jpg"
+                alt="Steaming saffron biryani, chili-red kadai paneer, crispy masala dosa with chutney and sambar, and flaky paratha on a charcoal stone table"
+                animate={{ scale: [1.03, 1.07, 1.03] }}
+                transition={{ duration: 22, repeat: Infinity, ease: "easeInOut" }}
+                className="h-full w-full object-cover object-center"
+              />
+            </motion.div>
+            {/* Delicate inner vignette to ground the frame */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background:
+                  "linear-gradient(180deg, rgba(16,14,12,0.08) 0%, rgba(16,14,12,0) 60%, rgba(16,14,12,0.28) 100%)",
+              }}
+            />
           </motion.div>
 
-          {/* Bottom minimal typographic stat strip */}
+          {/* Crisp Editorial Copy on Solid Dark Ground (zero photo overlap) */}
           <motion.div
-            initial={{ opacity: 0, y: 10 }}
+            initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.55, delay: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="relative z-10 flex items-center gap-8 border-t border-white/15 pt-4 text-white/90 sm:gap-10"
+            transition={{ duration: 0.6, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
+            className="relative z-10 flex flex-col gap-5"
           >
-            <div>
-              <p className="text-lg font-semibold leading-none tabular">120</p>
-              <p className="mt-1 text-[11px] text-white/60">kitchens</p>
+            <div className="flex flex-col gap-4">
+              <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-[2.25rem] sm:leading-[1.1]">
+                Order what you crave.{" "}
+                <span className="text-white/60">Safe by design.</span>
+              </h1>
+
+              {/* Auto-typing Genie quote line (pauses on hover, zero buttons/cards) */}
+              <div className="hidden border-l-2 border-[var(--accent)] pl-4 sm:block">
+                <div className="min-h-[60px]">
+                  <AnimatePresence mode="wait">
+                    <motion.p
+                      key={activeStory.tag}
+                      initial={{ opacity: 0, y: 3 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -3 }}
+                      transition={{ duration: 0.22 }}
+                      className="text-[10px] font-medium uppercase tracking-[0.14em] text-white/55"
+                    >
+                      {activeStory.tag}
+                    </motion.p>
+                  </AnimatePresence>
+
+                  <p className="mt-1 min-h-[24px] text-[15px] font-medium leading-snug text-white">
+                    <span>{typedQuote}</span>
+                    <motion.span
+                      aria-hidden="true"
+                      animate={{ opacity: [1, 0, 1] }}
+                      transition={{ duration: 0.85, repeat: Infinity, ease: "linear" }}
+                      className="ml-0.5 inline-block h-[14px] w-[2px] translate-y-[2px] rounded-full bg-[var(--accent)]"
+                    />
+                  </p>
+
+                  <AnimatePresence mode="wait">
+                    <motion.p
+                      key={storyIndex}
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.3 }}
+                      className="mt-1 text-xs leading-relaxed text-white/60"
+                    >
+                      {activeStory.caption}
+                    </motion.p>
+                  </AnimatePresence>
+                </div>
+
+                {/* Passive thin progress hairline */}
+                <div className="mt-2.5 flex items-center gap-1.5" aria-hidden="true">
+                  {HERO_STORIES.map((_, i) => {
+                    const isActive = i === storyIndex;
+                    const isPast = i < storyIndex;
+                    return (
+                      <div
+                        key={i}
+                        className="h-[2px] w-7 overflow-hidden rounded-full bg-white/15"
+                      >
+                        {isActive ? (
+                          <motion.div
+                            key={`${storyIndex}-${heroHovered ? "paused" : "run"}`}
+                            initial={{ scaleX: heroHovered ? 1 : 0 }}
+                            animate={{ scaleX: 1 }}
+                            transition={{
+                              duration: heroHovered ? 0 : STORY_DURATION_MS / 1000,
+                              ease: "linear",
+                            }}
+                            style={{ transformOrigin: "left" }}
+                            className="h-full w-full bg-[var(--accent)]"
+                          />
+                        ) : (
+                          <div
+                            className="h-full w-full bg-white/65"
+                            style={{ opacity: isPast ? 0.6 : 0 }}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
-            <div>
-              <p className="text-lg font-semibold leading-none tabular">3,000</p>
-              <p className="mt-1 text-[11px] text-white/60">dishes</p>
-            </div>
-            <div>
-              <p className="text-lg font-semibold leading-none tabular">6</p>
-              <p className="mt-1 text-[11px] text-white/60">Indian cities</p>
+
+            {/* Minimal typographic stat strip */}
+            <div className="grid grid-cols-3 gap-4 border-t border-white/10 pt-4 text-white/90">
+              <div>
+                <p className="text-lg font-semibold leading-none tabular">120</p>
+                <p className="mt-1 text-[11px] text-white/55">kitchens</p>
+              </div>
+              <div>
+                <p className="text-lg font-semibold leading-none tabular">3,000</p>
+                <p className="mt-1 text-[11px] text-white/55">dishes</p>
+              </div>
+              <div>
+                <p className="text-lg font-semibold leading-none tabular">6</p>
+                <p className="mt-1 text-[11px] text-white/55">Indian cities</p>
+              </div>
             </div>
           </motion.div>
         </section>
