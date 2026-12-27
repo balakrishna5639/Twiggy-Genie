@@ -6,6 +6,7 @@ import { getMenu, searchRestaurants } from "@/domain/catalog";
 import { isDomainError } from "@/domain/errors";
 import {
   cancelOrder,
+  listUserOrders,
   placeOrder,
   previewOrder,
   trackOrder,
@@ -16,6 +17,8 @@ import {
   CartOutputSchema,
   GetMenuInputSchema,
   GetMenuOutputSchema,
+  ListOrdersInputSchema,
+  ListOrdersOutputSchema,
   OrderOutputSchema,
   PlaceOrderInputSchema,
   PreviewOrderInputSchema,
@@ -359,6 +362,38 @@ export function createMcpServerForUser(
       try {
         const data = await cancelOrder(user, order_id, { now: options.now });
         return toolSuccess(OrderOutputSchema.parse(data));
+      } catch (err) {
+        return toolError(err);
+      }
+    }
+  );
+
+  // 10. list_orders (past-order memory & reordering)
+  server.registerTool(
+    "list_orders",
+    {
+      title: "List Orders",
+      description:
+        "List the authenticated user's recent and past orders with exact dish IDs, quantities, prices, and statuses. Use this whenever the user mentions a past order, 'my usual', or wants to reorder previous items — never guess past orders.",
+      inputSchema: ListOrdersInputSchema,
+      outputSchema: ListOrdersOutputSchema,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async ({ limit }) => {
+      try {
+        const all = await listUserOrders(user, { now: options.now });
+        const sliced = all.slice(0, limit);
+        return toolSuccess(
+          ListOrdersOutputSchema.parse({
+            total: all.length,
+            orders: sliced,
+          })
+        );
       } catch (err) {
         return toolError(err);
       }

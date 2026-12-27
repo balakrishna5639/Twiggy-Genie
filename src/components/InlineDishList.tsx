@@ -138,7 +138,7 @@ export function InlineDishList({ dishes, onQuickAdd }: InlineDishListProps) {
   }
 
   return (
-    <div className="overflow-x-auto pb-1">
+    <div className="overflow-x-auto pb-2.5">
       <div className="flex gap-2.5">
         {dishes.map((dish) => {
           const isAdding = addingId === dish.id;

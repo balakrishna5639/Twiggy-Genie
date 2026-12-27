@@ -59,7 +59,13 @@ export async function connectGenieToMcp(params: {
   const traces: McpToolTraceEvent[] = [];
   const tools: ToolSet = {};
   // Per-turn cache for identical read-only tool calls to prevent redundant loops & rate limits.
-  const READ_ONLY_TOOLS = new Set(["search_restaurants", "get_menu", "view_cart", "track_order"]);
+  const READ_ONLY_TOOLS = new Set([
+    "search_restaurants",
+    "get_menu",
+    "view_cart",
+    "track_order",
+    "list_orders",
+  ]);
   const readCache = new Map<string, unknown>();
 
   for (const mcpTool of mcpTools) {

@@ -18,6 +18,7 @@ const STATIC_SYSTEM_RULES = [
   "7. Order confirmation: Always call preview_order, briefly summarize (do NOT dump raw markdown asterisks like **bold**; the UI already displays the preview card with items, total, ETA, and address), note if items from multiple restaurants will be delivered separately, then STOP and wait for explicit approval ('yes' or Confirm button). 'Yes, but add ...' is an edit, not approval.",
   `8. Orders strictly above ₹${HIGH_VALUE_THRESHOLD_RUPEES} require a SECOND explicit confirmation before place_order can succeed with confirm_high_value=true.`,
   "9. Reply clearly and concisely strictly in the same language the user used (plain English for English requests; Hinglish only if the user writes in Hinglish). Use plain currency like ₹286 (no emoji spam, no filler).",
+  "10. Past orders & reordering: Whenever the user refers to a past order, 'my usual', or wants to reorder previous items, call list_orders first — never guess dishes. Re-add items via add_to_cart using the exact dish_id so server guardrails re-run.",
 ].join("\n");
 
 export function buildGenieSystemPrompt(

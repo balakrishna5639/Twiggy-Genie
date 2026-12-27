@@ -305,6 +305,15 @@ export const TrackOrderInputSchema = z.strictObject({
   order_id: z.string().min(1).max(120).describe("Order ID returned by place_order"),
 });
 
+export const ListOrdersInputSchema = z.strictObject({
+  limit: z.number().int().min(1).max(20).default(5).describe("Maximum recent orders to return"),
+});
+
+export const ListOrdersOutputSchema = z.object({
+  total: z.number().int(),
+  orders: z.array(OrderOutputSchema),
+});
+
 export const CancelOrderInputSchema = z.strictObject({
   order_id: z.string().min(1).max(120).describe("Order ID to cancel (allowed only in PLACED or ACCEPTED status)"),
 });
