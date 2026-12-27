@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, LogOut, Plus, Send, SlidersHorizontal } from "lucide-react";
+import { Loader2, LogOut, Mic, MicOff, Plus, Send, SlidersHorizontal, Volume2, VolumeX } from "lucide-react";
 import { authClient } from "@/lib/auth/client";
+import { useVoice } from "@/lib/useVoice";
 import { AuthScreen } from "./AuthScreen";
 import { BrowsePanel } from "./BrowsePanel";
 import { CartPanel } from "./CartPanel";
@@ -65,6 +66,11 @@ export function GenieWorkspace() {
   const [bannerError, setBannerError] = useState<string | null>(null);
 
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const voice = useVoice({
+    onTranscript: useCallback((transcript: string) => {
+      setInput(transcript);
+    }, []),
+  });
 
   const bumpCartPulse = useCallback(() => {
     setCartPulseKey((k) => k + 1);
@@ -232,6 +238,7 @@ export function GenieWorkspace() {
 
     setMainTab("chat");
     setBannerError(null);
+    voice.stopListening();
     setInput("");
     const userMsg: ChatMessageItem = {
       id: `m_u_${Date.now()}`,
@@ -278,6 +285,7 @@ export function GenieWorkspace() {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
+      let fullReplyText = "";
 
       while (true) {
         const { value, done } = await reader.read();
@@ -296,6 +304,7 @@ export function GenieWorkspace() {
           }
 
           if (ev.type === "text-delta" && typeof ev.text === "string") {
+            fullReplyText += ev.text;
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantId ? { ...m, content: m.content + ev.text } : m
@@ -366,6 +375,9 @@ export function GenieWorkspace() {
               )
             );
           } else if (ev.type === "done") {
+            if (fullReplyText.trim()) {
+              voice.speak(fullReplyText);
+            }
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantId
@@ -862,6 +874,10 @@ export function GenieWorkspace() {
                   </div>
                 )}
 
+                {voice.voiceError && (
+                  <p className="text-xs text-[var(--danger-ink)]">{voice.voiceError}</p>
+                )}
+
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -872,10 +888,65 @@ export function GenieWorkspace() {
                     <input
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
-                      placeholder="Ask Genie to find dishes, edit your cart, or check an order"
+                      placeholder={
+                        voice.listening
+                          ? "Listening (en-IN)..."
+                          : "Ask Genie to find dishes, edit your cart, or check an order"
+                      }
                       disabled={streaming}
                       className="flex-1 border-0 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none focus-visible:outline-none"
                     />
+                    {voice.sttSupported && (
+                      <button
+                        type="button"
+                        disabled={streaming}
+                        onClick={voice.toggleListening}
+                        aria-label={voice.listening ? "Stop voice input" : "Start voice input"}
+                        title={voice.listening ? "Stop listening" : "Speak your order (en-IN)"}
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors disabled:opacity-40"
+                        style={{
+                          borderColor: voice.listening ? "var(--accent)" : "var(--border)",
+                          backgroundColor: voice.listening ? "var(--accent-soft)" : "var(--surface)",
+                          color: voice.listening ? "var(--accent)" : "var(--ink-muted)",
+                        }}
+                      >
+                        {voice.listening ? (
+                          <MicOff className="h-4 w-4" />
+                        ) : (
+                          <Mic className="h-4 w-4" />
+                        )}
+                      </button>
+                    )}
+                    {voice.ttsSupported && (
+                      <button
+                        type="button"
+                        onClick={voice.toggleVoiceReply}
+                        aria-label={
+                          voice.voiceReplyEnabled
+                            ? "Mute spoken replies"
+                            : "Read replies aloud"
+                        }
+                        title={
+                          voice.voiceReplyEnabled
+                            ? "Spoken replies on"
+                            : "Read Genie replies aloud"
+                        }
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors"
+                        style={{
+                          borderColor: voice.voiceReplyEnabled ? "var(--accent)" : "var(--border)",
+                          backgroundColor: voice.voiceReplyEnabled
+                            ? "var(--accent-soft)"
+                            : "var(--surface)",
+                          color: voice.voiceReplyEnabled ? "var(--accent)" : "var(--ink-muted)",
+                        }}
+                      >
+                        {voice.voiceReplyEnabled ? (
+                          <Volume2 className="h-4 w-4" />
+                        ) : (
+                          <VolumeX className="h-4 w-4" />
+                        )}
+                      </button>
+                    )}
                     <button
                       type="submit"
                       disabled={streaming || !input.trim()}

@@ -35,6 +35,30 @@ Web UI (Next.js App Router)
 - **Compact MCP JSON & prompt caching**: tool outputs are minified JSON, search omits `untrusted_description`, history sent to the LLM is capped at the last 8 messages (while additive `extraAllergens` scan all user turns), and static rules stay at the start of the system prompt.
 - **Duplicate tool call guard & failover**: identical read-only calls inside one turn are deduplicated in `mcp-client.ts`, `MAX_AGENT_STEPS` is capped at `6`, and transient `429`/`503`/`high demand` errors retry once against a configured fallback provider (`GROQ_API_KEY` / `OPENROUTER_API_KEY` / `OPENAI_API_KEY`).
 
+## Data model (`src/db/schema.ts`, Neon Postgres)
+
+All money is **integer rupees** (`price_rupees`, `total_rupees`, `default_budget_rupees`). All timestamps are **UTC** (`timestamptz`).
+
+| Table | Key columns & role |
+|---|---|
+| `users` | `id`, `email` (unique), `password_hash` (`scrypt`), `diet` (`veg\|jain\|eggetarian\|nonveg`), `allergens` (`text[]`), `default_budget_rupees`, `city`, `address_text`, `lat`, `lng`, `is_eval_user` |
+| `auth_tokens` | `id`, `user_id` FK, `token_hash` (SHA-256 hex, unique — raw tokens never stored), `kind` (`session\|bearer`), `expires_at`, `revoked_at` |
+| `restaurants` | `id` (`R001`–`R120`), `name`, `city`, `cuisine`, `description`, `lat`, `lng`, `rating`, `open_hours`, `timezone` (`Asia/Kolkata`), `is_open`, `price_band` |
+| `dishes` | `id` (`D0001`–`D3000`), `restaurant_id` FK, `name`, `veg_type` (`veg\|egg\|nonveg`), `jain_friendly`, `spice_level` (`0`–`5`), `allergens` (`text[]`), `price_rupees`, `prep_minutes`, `rating` |
+| `carts` / `cart_items` | Per-user cart items uniquely indexed on `(user_id, dish_id)`. Multi-restaurant carts are grouped by `dish.restaurant_id`. |
+| `order_confirmations` | Random `id` (`cfm_...`), `user_id`, `cart_hash` (SHA-256), `total_rupees`, `eta_minutes`, `requires_high_value_confirmation`, `expires_at` (+5 min), `used_at`, `invalidated_at`, `approved_at`, `approved_high_value_at` |
+| `orders` / `order_items` / `order_events` | Immutable order snapshots per restaurant (`confirmation_id` FK non-unique so multi-restaurant checkouts create separate orders atomically), lifecycle status enum, and timestamped event history |
+
+Neon Managed Better Auth manages browser sign-up/sign-in credentials in the `neon_auth` schema and bridges verified sessions to `public.users` + hashed bearer tokens via `POST /api/auth/neon-session`.
+
+## Key trade-offs
+
+- **Multi-restaurant carts vs. single-restaurant carts:** Allowing multiple restaurants in one cart (delivered separately as separate `orders` rows under one consumed `confirmation_id`) avoids silently overwriting earlier items when users ask for dishes from two kitchens. Trade-off: `orders.confirmation_id` is non-unique, so double-order prevention relies strictly on the atomic conditional `UPDATE order_confirmations SET used_at = NOW() WHERE used_at IS NULL`.
+- **In-memory static catalog cache (5 min TTL) vs. live DB reads:** Read-only discovery (`searchRestaurants`, `getMenu`) uses a ~750 KB in-memory snapshot for fast search and lower Neon egress, while `addToCart`, `previewOrder`, `placeOrder`, and `users` always read live rows from Postgres so safety checks are never stale.
+- **Timestamp-derived order simulator vs. background cron jobs:** Computing status transitions from `placed_at` elapsed time guarantees restart safety on serverless hosts (Vercel) with zero cron infrastructure.
+- **Browser Web Speech API for voice vs. cloud STT/TTS:** Free, zero-latency, zero extra API keys, works well in Chrome/Edge (`en-IN`). Trade-off: browsers without `SpeechRecognition` gracefully hide the mic button.
+- **`ENFORCE_OPEN_HOURS` env flag (default `true`):** Skips only the `open_hours` IST time window when set to `false` (useful if automated tests run overnight); `is_open: false` restaurants are always blocked regardless of the flag.
+
 ## Why the confirmation ID lives in code
 
 Prompts alone cannot prevent a confused model or prompt injection from calling `place_order` prematurely or changing items/addresses. Binding `place_order` to a random, expiring, single-use confirmation ID hashed against the exact server-computed cart, prices, and address ensures:

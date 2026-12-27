@@ -108,7 +108,30 @@ Authorization: Bearer twb_...
 }
 ```
 
-Exposed tools: `search_restaurants`, `get_menu`, `add_to_cart`, `remove_from_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
+Exposed tools: `search_restaurants`, `get_menu`, `add_to_cart`, `remove_from_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`, `list_orders`.
+
+## Feature status
+
+| Requirement | Status | Notes |
+|---|---|---|
+| **M1** Auth & profile | Done | Neon Managed Better Auth + `scrypt`/SHA-256 tokens; post-signup preferences drawer; strict per-user scoping |
+| **M2** Commerce API | Done | Search filters, Haversine ETA, menus, multi-restaurant carts (delivered separately), restart-safe lifecycle simulator, closed-restaurant blocking |
+| **M3** Remote MCP server (`/mcp`) | Done | Streamable HTTP, MCP SDK v2, Zod v4 schemas, bearer auth, expiring single-use confirmation ID |
+| **M4** Genie web agent | Done | Uses `/mcp` directly; multi-turn edits; clarifying questions; preview + explicit approval gate |
+| **M5** Guardrails in code | Done | Allergens (incl. `"nuts"` → `peanut` + `tree_nut`, egg allergen check on nonveg dishes), diet (`veg`, `jain`, `eggetarian`, `nonveg`), `> ₹2,000` second confirm, injection-resistant capped `untrusted_description` |
+| **M6** Evals (`≥ 25` intents) | Done | `scripts/eval.ts` (`25/25`, `0` violations, JSON traces in `eval-results/`) |
+| **G1** Streaming + tool trace | Done | NDJSON streaming + collapsible `ToolTraceGroup` + `ToolCallCard` |
+| **G2** Past-order memory | Done | `list_orders` MCP tool + `Active / Past` orders tab + one-click `Reorder` |
+| **G3** Live order tracking (SSE) | Done | `/api/orders/[id]/stream` wired to `OrderTracker` with IST timestamps |
+| **Bonus** Voice (speech in & out) | Done | Browser Web Speech API (`en-IN` `Mic` input + `speechSynthesis` spoken replies toggle) |
+| **Bonus** Hinglish | Done | Prompt mirrors user's language (verified on Hinglish queries) |
+| **Bonus** Group orders / weather | Not built | Out of scope for this submission |
+
+## AI usage log
+
+- **Coding assistant:** Built with Antigravity (Gemini) following `AGENTS.md`, project skills (`food-guardrails`, `order-safety`, `agent-behavior`, `eval-runner`, `mcp-builder`), and iterative live testing against Neon Postgres.
+- **Runtime model:** Genie and `npm run eval` run on `google/gemini-3.5-flash-lite` via Vercel AI SDK (with optional failover to Groq/OpenRouter/OpenAI when API keys are set).
+- **Dataset:** Read-only seed from `data/restaurants.json` (120) and `data/dishes.json` (3,000); `data/` was never modified.
 
 ## Testing & verification
 
